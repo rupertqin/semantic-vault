@@ -27,6 +27,17 @@ def test_subtitle_off():
     assert "无字幕" in derive_tags(f, TagConfig())
 
 
+def test_subtitle_prefers_screen_verdict():
+    """有 OCR 行框判定时以它为准：底部纹理边缘密度高也不能判成有字幕。"""
+    textured = _feat(lower_text_score=0.12)
+    tags = derive_tags(textured, TagConfig(), has_subtitle=False)
+    assert "无字幕" in tags and "有字幕" not in tags
+
+    flat = _feat(lower_text_score=0.0)
+    tags = derive_tags(flat, TagConfig(), has_subtitle=True)
+    assert "有字幕" in tags and "无字幕" not in tags
+
+
 # ---- 光线 ----
 def test_lighting_bright():
     assert _lighting(_feat(brightness=180.0), TagConfig()) == "明亮"
@@ -113,3 +124,18 @@ def test_derive_tags_has_classical_dims_only():
     assert "静止" in tags
     # 语义维度(景别/内容/情绪)不应由经典 CV 生成
     assert "空镜" not in tags and "静物" not in tags
+
+
+# ---- 文字量(直接用 screen.py 的 text_level, 标签层不重算阈值) ----
+def test_text_volume_no_fact_no_tag():
+    """没判过文字量(OCR 关闭/不可用)时不产标签, 不按 text_score 猜。"""
+    tags = derive_tags(_feat(text_score=0.5), TagConfig())
+    assert not ({"无字", "少量字", "满屏文字"} & set(tags))
+
+
+def test_text_volume_maps_text_level():
+    assert "无字" in derive_tags(_feat(), TagConfig(), text_level="none")
+    assert "少量字" in derive_tags(_feat(), TagConfig(), text_level="sparse")
+    assert "满屏文字" in derive_tags(_feat(), TagConfig(), text_level="dense")
+    # 未知/空值不产标签
+    assert not ({"无字", "少量字", "满屏文字"} & set(derive_tags(_feat(), TagConfig(), text_level="?")))

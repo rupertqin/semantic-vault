@@ -59,6 +59,22 @@ function ensureUnit(unitId: number): void {
   if (!row) throw new WriteError(404, '单元不存在');
 }
 
+/**
+ * 单元所属素材类型（video/image/audio）＝标签维度键的前缀（ADR 0008）。
+ *
+ * 标签按 `(dimension_key, name)` 唯一，同名标签在视频/音频是两行；所以写人工标签
+ * 必须先确定 scope，再按 `${scope}.` 前缀找同名行，否则会挂到别的维度的行上
+ * （`tagmigrate.verify` 会判定「标注维度与素材类型不符」并拒绝打开库）。
+ */
+function unitScope(unitId: number): string {
+  const row = one<{ kind: string | null }>(
+    'SELECT a.kind AS kind FROM units u JOIN assets a ON a.id = u.asset_id WHERE u.id = ?',
+    unitId,
+  );
+  if (!row) throw new WriteError(404, '单元不存在');
+  return String(row.kind ?? 'video');
+}
+
 export interface AddTagResult {
   tagId: number;
   created: boolean;
@@ -72,11 +88,12 @@ export function addUserTag(unitId: number, rawName: string): AddTagResult {
   if (name.length > 32) throw new WriteError(400, '标签过长（最多 32 字）');
 
   return withImmediateTx(() => {
-    ensureUnit(unitId);
+    const scope = unitScope(unitId);
 
     const existing = one<{ id: number; category: string | null }>(
-      'SELECT id, category FROM tags WHERE name = ?',
+      'SELECT id, category FROM tags WHERE name = ? AND dimension_key LIKE ? ORDER BY id LIMIT 1',
       name,
+      `${scope}.%`,
     );
 
     let tagId: number;
@@ -84,7 +101,14 @@ export function addUserTag(unitId: number, rawName: string): AddTagResult {
     if (existing) {
       tagId = Number(existing.id);
     } else {
-      const result = run('INSERT INTO tags(name, category) VALUES (?, ?)', name, '其他');
+      // 自由命名的标签没有类别可推，落在 `{scope}.other`（与 db.add_unit_tags 的兜底一致；
+      // 之后 Python 侧拿到明确类别时会把这一行搬去正确维度）。绝不留空 dimension_key。
+      const result = run(
+        'INSERT INTO tags(name, category, dimension_key) VALUES (?, ?, ?)',
+        name,
+        '其他',
+        `${scope}.other`,
+      );
       tagId = result.lastInsertRowid;
       created = true;
     }
@@ -133,15 +157,18 @@ export function removeUserTag(unitId: number, rawName: string): RemoveTagResult 
 
   return withImmediateTx(() => {
     ensureUnit(unitId);
-    const tag = one<{ id: number }>('SELECT id FROM tags WHERE name = ?', name);
-    if (!tag) return { removed: false, reason: 'missing' };
-    const row = one<{ source: string | null }>(
-      'SELECT source FROM unit_tags WHERE unit_id = ? AND tag_id = ?',
+    // 按「该单元实际挂着的行」定位：同名标签在不同维度是不同 tag_id，
+    // 只按名字查可能拿到别的维度那一行，删不掉（或被误判成 machine）。
+    const tag = one<{ id: number; source: string | null }>(
+      `SELECT t.id AS id, ut.source AS source
+         FROM unit_tags ut JOIN tags t ON t.id = ut.tag_id
+        WHERE ut.unit_id = ? AND t.name = ?
+        ORDER BY (ut.source = 'user') DESC, t.id LIMIT 1`,
       unitId,
-      Number(tag.id),
+      name,
     );
-    if (!row) return { removed: false, reason: 'missing' };
-    if (row.source !== 'user') return { removed: false, reason: 'machine' };
+    if (!tag) return { removed: false, reason: 'missing' };
+    if (tag.source !== 'user') return { removed: false, reason: 'machine' };
 
     run('DELETE FROM unit_tags WHERE unit_id = ? AND tag_id = ?', unitId, Number(tag.id));
     syncFts(unitId);

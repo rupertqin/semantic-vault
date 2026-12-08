@@ -159,6 +159,32 @@ audio:
         - podcast host speaking
         - voice announcement
 
+# 画面文字事实(行数 / 逐帧行框): 分析时每单元 OCR 一次写进库,
+# 生成侧(genVideo)直接读, 不再现场抽帧。
+ocr:
+  video_frames: 6             # 每单元取几帧做 OCR; 超出采样帧数时按等间隔抽稀
+  video_max_side: 1280        # OCR 前缩到长边该像素; 实测 640 会掉行并乱码, 别低于 960
+
+# 画面判定(广告 / 文字卡 / 文字量 / 贴底字幕带): 与上面的事实一起写进 units,
+# 生成侧只读结论, 不再有自己的关键词表与阈值。改词表/阈值就把 version +1,
+# 库里旧版本自动视为过期, 用 `semantic-video ocr-facts` 重判(有行框的零 OCR)。
+screen:
+  # v2(2026-12-06): text_card 不再单凭 content='title_card' —— 那个分类把 624 条实拍镜头
+  # 也标成字卡(OCR 一行字都没有), 现在必须 text_lines>0 才采信。改口径必须 +1 并跑
+  # `ocr-facts` 重判(有行框, 零抽帧)。
+  version: 2
+  ad_weak_need: 2             # 弱词命中几个不同词才判广告(强词 1 个即判)
+  card_min_share: 0.5         # 过半帧是居中文字才算文字卡
+  subtitle_zone_top: 0.78     # 行中心 y 超过它算贴底
+  subtitle_min_share: 0.5     # 命中帧不足这个比例不认字幕
+  subtitle_min_crop: 0.02     # 小于这个比例不值得裁(1080p 约 22px)
+  subtitle_max_crop: 0.25     # 裁切上限: 再高就切到画面主体
+  text_lines_dense: 8         # 文字行数红线(演职员表/整屏字幕)
+  text_score_dense: 0.18      # 文字像素占比红线(与行数取或)
+  # 回填(ocr-facts)执行参数, 不影响判定口径
+  backfill_jobs: 2            # 默认并发进程数(命令行 -j 覆盖); Vision 单进程就吃 4~5 核, 按核数配会超卖
+  backfill_chunk: 400         # 每块多少条单元: 一部片可拆给多个进程, 长尾不压在最大那部片上
+
 # 图片: 语义沿用 Qwen2.5-VL, 图中文字用 macOS Vision OCR(与描述分开存并进检索)
 image:
   ocr: true
@@ -216,6 +242,16 @@ caption:
   enabled: true
   model: mlx-community/Qwen2.5-VL-3B-Instruct-4bit
   prompt: ""                       # 留空 = 内置引导语; 仅实验性引导语才覆盖
+  # 生产引导语变体(ADR 0009): base(基线示例) / balanced(低频示例) / no_examples(仅对照)。
+  # balanced: 示例照抄率「孤独」29.5%→10%、「单人」74.5%→40.5%, 13 行齐全率仍是 100%。
+  # 换它等于换 prompt —— 情绪标签会变 45~60%, 必须整库重跑 caption, 不能只改这一行。
+  prompt_variant: balanced
+  # 多帧只给情绪投票, 其余维度取最完整那一帧(三帧实测: 情绪一致率 ~1/3, 景别/内容 84%+)。
+  vote_scope: mood
+  # 多帧只花在 >= 此秒数的单元上(短切/空镜多帧收益低); 0 = 不限制。
+  multi_frame_min_duration: 8
+  # 抽帧数: 1=中点单帧; 3=20%/50%/80% 三帧(情绪投票 + support_count 证据)。
+  # 本轮先单帧全量重跑(约 22h); 要给情绪证据时改 3(约 82h 单进程, 可 4 分片)。
   max_frames: 1
   max_tokens: 320                  # 保险丝: 七字段实测 ~36 token; 撞上限会截掉末尾字段(会告警)
   image_size: 640                  # 实测 768->3.8s, 640->2.8s(视觉 token/prefill 更少)

@@ -23,8 +23,14 @@ import sqlite3
 from datetime import datetime, timezone
 from typing import Any, Iterable, Optional, Sequence, Union
 
+from . import screen as screenmod
 from . import search as searchmod
-from .config import DEFAULT_CLAP_LABELS, MOOD_LABELS, SHOT_SCALE_LABELS, Config
+from .config import (
+    CROWD_LABELS, DEFAULT_CLAP_LABELS, EDIT_USE_CATEGORY, EDIT_USE_LABELS,
+    ERA_LABELS, MOOD_LABELS, OBJECT_LABELS, SHOT_SCALE_LABELS, SOUNDSCAPE_CATEGORY,
+    SOUNDSCAPE_LABELS, USE_LABELS, Config, ScreenConfig,
+    IMAGE_DIMENSION_EXCLUDES, dimension_key,
+)
 from .models import AssetInfo, MediaUnit, TagHit, UnitFeatures, UnitResult
 
 log = logging.getLogger(__name__)
@@ -73,6 +79,17 @@ CREATE TABLE IF NOT EXISTS units (
     description_at     TEXT,
     ocr_text      TEXT,
     ocr_tokens    TEXT,
+    -- 画面文字事实(分析时算一次; NULL = 没算过, 0 = 算过且没有)
+    text_lines    INTEGER,
+    subtitle_band REAL,
+    ocr_frames    TEXT,
+    -- 画面判定(见 screen.py; screen_version IS NULL = 没判过, 生成侧跳过该切片)
+    is_ad         INTEGER,
+    ad_hits       TEXT,
+    text_card     INTEGER,
+    text_level    TEXT,
+    has_subtitle  INTEGER,
+    screen_version INTEGER,
     features_json TEXT,
     thumbnail_path     TEXT,
     is_bw         INTEGER DEFAULT 0,
@@ -110,13 +127,23 @@ CREATE TABLE IF NOT EXISTS units (
     role_second   TEXT,
     role_scores   TEXT,
     role_source   TEXT,
+    -- 情绪双轴(ADR 0009): 连续语义坐标, 与离散情绪标签(unit_tags)并存。
+    -- NULL = 没判出来(不是 0, 0 是「中性/低唤醒」这个有意义的档位)。
+    valence       REAL,
+    arousal       REAL,
+    emotion_model TEXT,
+    emotion_version TEXT,
     UNIQUE(asset_id, idx)
 );
 
+-- 维度键 namespace: UNIQUE(dimension_key, name) 而不是 UNIQUE(name), 见 ADR 0008。
+-- 同名标签可以存在于不同维度(视频「用途:氛围空镜」与音频「用途:背景音乐」互不相干)。
 CREATE TABLE IF NOT EXISTS tags (
-    id       INTEGER PRIMARY KEY,
-    name     TEXT NOT NULL UNIQUE,
-    category TEXT
+    id            INTEGER PRIMARY KEY,
+    name          TEXT NOT NULL,
+    category      TEXT,              -- 兼容字段: 中文显示名, 不再作内部分类依据
+    dimension_key TEXT NOT NULL DEFAULT '',   -- {media_scope}.{dimension}
+    UNIQUE(dimension_key, name)
 );
 
 CREATE TABLE IF NOT EXISTS unit_tags (
@@ -124,11 +151,20 @@ CREATE TABLE IF NOT EXISTS unit_tags (
     tag_id     INTEGER NOT NULL REFERENCES tags(id) ON DELETE CASCADE,
     source     TEXT,                 -- user | vlm | clap | dsp | ocr | cv | auto
     score      REAL,                 -- 模型原始分数(CLAP 余弦等), 不是概率
-    confidence REAL,                 -- 0~1 判定置信度
+    confidence REAL,                 -- 0~1 判定置信度(只给人工/规则, VLM 留 NULL)
     model_name TEXT,
     model_version TEXT,
-    status     TEXT,
-    PRIMARY KEY (unit_id, tag_id)
+    status     TEXT,                 -- detected | uncertain | confirmed | rejected
+    -- 多帧证据: 支持该标签的帧数 / 实际成功分析的帧数(单帧或非视觉标签为 NULL)。
+    -- 3/3 一致只代表"多帧都这么判", 不等于人工确认, 也不是校准后的概率。
+    support_count INTEGER,
+    frame_count   INTEGER,
+    PRIMARY KEY (unit_id, tag_id),
+    CHECK (
+        support_count IS NULL
+        OR frame_count IS NULL
+        OR (support_count >= 0 AND frame_count >= support_count)
+    )
 );
 
 CREATE TABLE IF NOT EXISTS embeddings (
@@ -229,6 +265,15 @@ _ADDED_COLUMNS: dict[str, dict[str, str]] = {
         "thumbnail_path": "TEXT",
         "ocr_text": "TEXT",
         "ocr_tokens": "TEXT",
+        "text_lines": "INTEGER",
+        "subtitle_band": "REAL",
+        "ocr_frames": "TEXT",
+        "is_ad": "INTEGER",
+        "ad_hits": "TEXT",
+        "text_card": "INTEGER",
+        "text_level": "TEXT",
+        "has_subtitle": "INTEGER",
+        "screen_version": "INTEGER",
         "features_json": "TEXT",
         "is_bw": "INTEGER DEFAULT 0",
         "flow_mag": "REAL",
@@ -249,6 +294,10 @@ _ADDED_COLUMNS: dict[str, dict[str, str]] = {
         "role_second": "TEXT",
         "role_scores": "TEXT",
         "role_source": "TEXT",
+        "valence": "REAL",
+        "arousal": "REAL",
+        "emotion_model": "TEXT",
+        "emotion_version": "TEXT",
     },
     "unit_tags": {
         "score": "REAL",
@@ -258,10 +307,14 @@ _ADDED_COLUMNS: dict[str, dict[str, str]] = {
     },
 }
 
-# 预置标签字典 (名称, 类别)
-_DEFAULT_TAGS = [
+# 字幕维度只有这两个互斥标签；校正时按名称定位并保留人工标注
+SUBTITLE_TAG_NAMES: tuple[str, str] = ("有字幕", "无字幕")
+
+# 预置标签字典。视觉维度(视频/图片)与音频维度分开列: 两边有同名标签(温馨/人群/用途/
+# 事件/节奏), 迁移后是两个维度各一行, 不再是「先到先得、后写覆盖」。
+_VIDEO_TAGS: list[tuple[str, str]] = [
     # 字幕
-    ("有字幕", "字幕"), ("无字幕", "字幕"),
+    *((name, "字幕") for name in SUBTITLE_TAG_NAMES),
     # 景别: 与 config.SHOT_SCALE_LABELS 同源
     *((s, "景别") for s in SHOT_SCALE_LABELS),
     # 内容
@@ -280,20 +333,63 @@ _DEFAULT_TAGS = [
     ("运动", "动态"), ("打斗", "动态"), ("舞蹈", "动态"), ("静止", "动态"),
     # 情绪(Qwen2.5-VL 生成): 与 config.MOOD_LABELS 同源
     *((m, "情绪") for m in MOOD_LABELS),
+    # 附加语义维度(Qwen2.5-VL 生成): 词表与 config 同源
+    *((c, "人群") for c in CROWD_LABELS),
+    *((e, "时代") for e in ERA_LABELS),
+    *((u, "用途") for u in USE_LABELS),
+    *((o, "物件") for o in OBJECT_LABELS),
+    # 画面文字量(由分析侧 OCR 事实派生: 行数 + 文字占比)
+    ("无字", "文字量"), ("少量字", "文字量"), ("满屏文字", "文字量"),
+    # 规则字段映射(ADR 0009): tag-rules 从 units.suggested_use / units.audio 写入
+    *((u, EDIT_USE_CATEGORY) for u in EDIT_USE_LABELS),
+    *((s, SOUNDSCAPE_CATEGORY) for s in SOUNDSCAPE_LABELS),
     # 其他
     ("转场", "镜头"),
     # 事件(广告检测写入)
     ("广告", "事件"), ("博彩广告", "事件"),
+]
+
+_AUDIO_TAGS: list[tuple[str, str]] = [
     # 音频语义维度(CLAP 零样本): 与 config.DEFAULT_CLAP_LABELS 同源, 不另写一份。
-    # 维度名就是 tags.category(用途/来源/事件/乐器/风格/质感/节奏/结构/情绪/人声特征)。
     *((tag, dim) for dim, tags in DEFAULT_CLAP_LABELS.items() for tag in tags),
     # 节奏(DSP 的速度分档, 属可测量特征而非语义; 「中速」不是 CLAP 候选)
     ("中速", "节奏"),
 ]
 
-# 同一标签可能被视觉标签表与音频维度表同时登记(如「情绪:温馨」), 而 tags.name 唯一。
-# 按名称去重, **后出现者优先**: 维度表在最后, 类别以它为准(一个标签只能属于一个类别)。
-DEFAULT_TAGS: list[tuple[str, str]] = list(dict(_DEFAULT_TAGS).items())
+
+def _default_tag_rows() -> list[tuple[str, str, str]]:
+    """(名称, 中文类别, dimension_key) 三元组; 图片不含只对视频成立的维度。"""
+    rows: list[tuple[str, str, str]] = []
+    for name, category in _VIDEO_TAGS:
+        rows.append((name, category, dimension_key(category, "video")))
+        image_dim = dimension_key(category, "image")
+        if image_dim.split(".", 1)[1] not in IMAGE_DIMENSION_EXCLUDES:
+            rows.append((name, category, image_dim))
+    for name, category in _AUDIO_TAGS:
+        rows.append((name, category, dimension_key(category, "audio")))
+    # 同一 (维度, 名称) 只保留一条(词表里重复列出的标签去重)
+    deduped: dict[tuple[str, str], tuple[str, str, str]] = {}
+    for row in rows:
+        deduped.setdefault((row[2], row[0]), row)
+    return list(deduped.values())
+
+
+DEFAULT_TAGS: list[tuple[str, str, str]] = _default_tag_rows()
+
+# 名称 -> 预置维度键(取第一条): 迁移时给「没被任何单元用过」的预置标签定位,
+# 否则它们没有用法可推断, 会漏到 {video}.other。
+_PRESET_DIMENSIONS: dict[str, str] = {}
+for _name, _category, _dim in DEFAULT_TAGS:
+    _PRESET_DIMENSIONS.setdefault(_name, _dim)
+
+# 名称 -> {类别}: 供 add_unit_tags 在调用方没给 category 时反查维度
+# (视觉与音频分开, 同名标签按素材类型落到各自维度)。
+_NAME_CATEGORY: dict[str, dict[str, str]] = {"visual": {}, "audio": {}}
+for _name, _category in _VIDEO_TAGS:
+    _NAME_CATEGORY["visual"].setdefault(_name, _category)
+for _name, _category in _AUDIO_TAGS:
+    _NAME_CATEGORY["audio"].setdefault(_name, _category)
+del _name, _category, _dim
 
 # units 表中由技术特征直接填充的列(顺序与 _unit_values 严格一致)
 _UNIT_FEATURE_COLUMNS: tuple[str, ...] = (
@@ -307,13 +403,21 @@ _UNIT_FEATURE_COLUMNS: tuple[str, ...] = (
     "onset_rate", "fade_in", "fade_out",
 )
 
+# 情绪双轴四列(ADR 0009): 与离散情绪标签分开存, 值只给检索排序用。
+_EMOTION_COLUMNS: tuple[str, ...] = (
+    "valence", "arousal", "emotion_model", "emotion_version",
+)
+
 # 机器写入列(UPDATE 用, 不含 asset_id; 与 _unit_values 的顺序严格一致)
 _UNIT_SET_COLUMNS: tuple[str, ...] = (
     "idx", "start_time", "end_time", "duration", "frame_start", "frame_end",
     "shot_type", "content", "audio", "pace", "suggested_use", "clip_path",
     "description", "description_source", "description_model", "description_at",
-    "ocr_text", "ocr_tokens", "features_json",
-) + _UNIT_FEATURE_COLUMNS
+    "ocr_text", "ocr_tokens",
+    "text_lines", "subtitle_band", "ocr_frames",
+    "is_ad", "ad_hits", "text_card", "text_level", "has_subtitle", "screen_version",
+    "features_json",
+) + _UNIT_FEATURE_COLUMNS + _EMOTION_COLUMNS
 
 # 机器重跑时会被重建的标签来源(人工 user 与广告 ocr 标签不动)
 _MACHINE_SOURCES = ("cv", "vlm", "clap", "dsp", "auto")
@@ -330,15 +434,116 @@ def _now() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
+def _caption_sql(
+    *,
+    redo: bool,
+    ids: Optional[Sequence[int]] = None,
+    asset_id: Optional[int] = None,
+    limit: int = 0,
+) -> tuple[str, list[Any]]:
+    """caption 候选池 SQL(只读连接与 ``Database`` 共用同一份, 避免两处漂移)。"""
+    sql = [
+        """SELECT u.id, u.idx, u.start_time, u.end_time, u.duration, u.asset_id,
+                  u.description, u.description_at, u.description_source,
+                  a.kind AS asset_kind, a.path AS asset_path, a.name AS asset_name
+             FROM units u JOIN assets a ON a.id = u.asset_id
+            WHERE a.kind != 'audio'"""
+    ]
+    params: list[Any] = []
+    if redo:
+        sql.append(
+            "AND u.description IS NOT NULL AND u.description != '' "
+            "AND COALESCE(u.description_source, '') != 'user'"
+        )
+    else:
+        sql.append(
+            "AND (u.description IS NULL OR u.description = '') "
+            "AND (u.description_source IS NULL OR u.description_source = '')"
+        )
+    if ids:
+        uniq = list(dict.fromkeys(int(i) for i in ids))
+        sql.append(f"AND u.id IN ({','.join('?' * len(uniq))})")
+        params.extend(uniq)
+    if asset_id is not None:
+        sql.append("AND u.asset_id = ?")
+        params.append(int(asset_id))
+    sql.append("ORDER BY u.asset_id, u.idx")
+    if limit:
+        sql.append(f"LIMIT {int(limit)}")
+    return " ".join(sql), params
+
+
+def open_readonly(path: str) -> sqlite3.Connection:
+    """只读连接(实验/审计用): 不建表、不迁移、不写 WAL, 保证不碰生产库。
+
+    ``Database(path)`` 会顺手跑 schema 迁移, 实验阶段因此不能复用它。
+    """
+    from urllib.parse import quote
+
+    conn = sqlite3.connect(f"file:{quote(path)}?mode=ro", uri=True, timeout=10.0)
+    conn.row_factory = sqlite3.Row
+    return conn
+
+
+def resolve_asset_ref(conn: sqlite3.Connection, ref: str) -> Optional[int]:
+    """把 id / 绝对路径 / 文件名 解析为 asset_id(只读连接也可用)。"""
+    if ref.isdigit():
+        row = conn.execute("SELECT id FROM assets WHERE id = ?", (int(ref),)).fetchone()
+        if row:
+            return int(row[0])
+    row = conn.execute("SELECT id FROM assets WHERE path = ?", (ref,)).fetchone()
+    if row:
+        return int(row[0])
+    row = conn.execute(
+        "SELECT id FROM assets WHERE name = ?", (os.path.basename(ref),)
+    ).fetchone()
+    return int(row[0]) if row else None
+
+
+def readonly_resolve_asset(path: str, ref: str) -> Optional[int]:
+    """只读版本的 asset 解析(实验/``--no-write`` 用, 不触发 schema 迁移)。"""
+    conn = open_readonly(path)
+    try:
+        return resolve_asset_ref(conn, ref)
+    finally:
+        conn.close()
+
+
+def readonly_caption_pool(
+    path: str,
+    *,
+    redo: bool = True,
+    ids: Optional[Sequence[int]] = None,
+    asset_id: Optional[int] = None,
+    limit: int = 0,
+) -> list[dict[str, Any]]:
+    """只读版本的 :meth:`Database.units_for_caption`(实验/`caption --no-write` 用)。"""
+    sql, params = _caption_sql(redo=redo, ids=ids, asset_id=asset_id, limit=limit)
+    conn = open_readonly(path)
+    try:
+        return [dict(r) for r in conn.execute(sql, params)]
+    finally:
+        conn.close()
+
+
 class Database:
     def __init__(self, path: str):
         self.path = path
         directory = os.path.dirname(path)
         if directory:
             os.makedirs(directory, exist_ok=True)
-        self._conn = sqlite3.connect(path)
+        # 30s 忙等: 回填多进程同时写时, 谁先拿到写锁谁先提交, 其它进程等着而不是直接
+        # 报 database is locked(默认只等 5s)
+        self._conn = sqlite3.connect(path, timeout=30.0)
         self._conn.row_factory = sqlite3.Row
+        self._conn.execute("PRAGMA busy_timeout = 30000")
         self._conn.execute("PRAGMA foreign_keys = ON")
+        # WAL: 回填/分析写库时生成侧仍能只读(默认 rollback 模式会直接 database is locked)。
+        # 持久设置, 只需成功执行一次; 不接受降级时报错也无害。
+        try:
+            self._conn.execute("PRAGMA journal_mode = WAL")
+        except sqlite3.Error as exc:  # pragma: no cover - 取决于文件系统
+            log.warning("切换 WAL 失败, 并发只读可能被锁: %s", exc)
         self.fts_enabled = False
         self.migrated = self._migrate_legacy()
         self._create_schema()
@@ -358,6 +563,10 @@ class Database:
 
     def commit(self) -> None:
         self._conn.commit()
+
+    def rollback(self) -> None:
+        """放弃当前事务(撞写锁重试前用, 别把半条 UPDATE 留在连接里)。"""
+        self._conn.rollback()
 
     def close(self) -> None:
         self._conn.close()
@@ -386,7 +595,7 @@ class Database:
         self._conn.commit()
 
     def _migrate(self) -> None:
-        """旧库结构升级: 缺列就补 + 去掉不必要的 AUTOINCREMENT(幂等)。"""
+        """旧库结构升级: 缺列就补 + 去掉不必要的 AUTOINCREMENT + 标签维度(幂等)。"""
         for table, columns in _ADDED_COLUMNS.items():
             existing = {r[1] for r in self._conn.execute(f"PRAGMA table_info({table})")}
             for name, sqltype in columns.items():
@@ -394,6 +603,12 @@ class Database:
                     self._conn.execute(f"ALTER TABLE {table} ADD COLUMN {name} {sqltype}")
         self._conn.commit()
         self._drop_autoincrement()
+        # ADR 0008: tags.dimension_key / UNIQUE(dimension_key, name) / 多帧证据列。
+        # 只改结构不改检索内容(标签名没变), 不需要重建 FTS。
+        from . import tagmigrate
+
+        self._conn.commit()
+        tagmigrate.migrate(self._conn, self.path, _PRESET_DIMENSIONS)
 
     def _create_fts(self) -> None:
         """建 FTS5 索引表(若该 SQLite 未编译 FTS5 则降级为纯 LIKE 检索)。"""
@@ -441,15 +656,21 @@ class Database:
     def _seed_tags(self) -> None:
         # 分开 insert/update: 用 upsert(ON CONFLICT DO UPDATE) 在 AUTOINCREMENT 下
         # 每次都会为"已存在的标签"白白消耗一个自增 ID, 导致 tags.id 大量空洞。
-        existing = {r["name"] for r in self._conn.execute("SELECT name FROM tags")}
-        for name, category in DEFAULT_TAGS:
-            if name in existing:
+        # 定位键是 (dimension_key, name), 不能再按全局名称查(ADR 0008)。
+        existing = {
+            (str(r["dimension_key"]), str(r["name"]))
+            for r in self._conn.execute("SELECT name, dimension_key FROM tags")
+        }
+        for name, category, dim in DEFAULT_TAGS:
+            if (dim, name) in existing:
                 self._conn.execute(
-                    "UPDATE tags SET category = ? WHERE name = ?", (category, name)
+                    "UPDATE tags SET category = ? WHERE dimension_key = ? AND name = ?",
+                    (category, dim, name),
                 )
             else:
                 self._conn.execute(
-                    "INSERT INTO tags(name, category) VALUES (?, ?)", (name, category)
+                    "INSERT INTO tags(name, category, dimension_key) VALUES (?, ?, ?)",
+                    (name, category, dim),
                 )
         self._conn.commit()
 
@@ -656,21 +877,7 @@ class Database:
 
     def resolve_asset(self, ref: str) -> Optional[int]:
         """把 id / 绝对路径 / 文件名 解析为 asset_id。"""
-        if ref.isdigit():
-            row = self._conn.execute(
-                "SELECT id FROM assets WHERE id = ?", (int(ref),)
-            ).fetchone()
-            if row:
-                return int(row["id"])
-        row = self._conn.execute(
-            "SELECT id FROM assets WHERE path = ?", (ref,)
-        ).fetchone()
-        if row:
-            return int(row["id"])
-        row = self._conn.execute(
-            "SELECT id FROM assets WHERE name = ?", (os.path.basename(ref),)
-        ).fetchone()
-        return int(row["id"]) if row else None
+        return resolve_asset_ref(self._conn, ref)
 
     def asset_id_for_unit(self, unit_id: int) -> Optional[int]:
         """单元 id -> 资产 id。
@@ -704,7 +911,10 @@ class Database:
             dict(r)
             for r in self._conn.execute(
                 "SELECT id, idx, start_time, end_time, description, description_source, "
-                "description_model, description_at, ocr_text, clip_path "
+                "description_model, description_at, ocr_text, clip_path, "
+                "text_lines, subtitle_band, ocr_frames, "
+                "is_ad, ad_hits, text_card, text_level, has_subtitle, screen_version, "
+                "valence, arousal, emotion_model, emotion_version "
                 "FROM units WHERE asset_id = ? ORDER BY idx",
                 (asset_id,),
             )
@@ -782,7 +992,7 @@ class Database:
         sets = ", ".join(f"{c} = ?" for c in _UNIT_SET_COLUMNS)
         self._conn.execute(
             f"UPDATE units SET {sets} WHERE id = ?",
-            (*_unit_values(r, desc, dsrc, dmodel, dat, ocr, clip_path), unit_id),
+            (*_unit_values(r, desc, dsrc, dmodel, dat, ocr, clip_path, old), unit_id),
         )
 
     def _rebuild_machine_tags(self, unit_id: int, r: UnitResult) -> None:
@@ -803,6 +1013,14 @@ class Database:
         )
         self.add_unit_tags(unit_id, r.hits)
 
+    def unit_kind(self, unit_id: int) -> str:
+        """单元所属资产的素材类型(video/audio/image); 查不到时按 video 处理。"""
+        row = self._conn.execute(
+            "SELECT a.kind FROM units u JOIN assets a ON a.id = u.asset_id WHERE u.id = ?",
+            (unit_id,),
+        ).fetchone()
+        return str(row["kind"]) if row else "video"
+
     def add_unit_tags(
         self,
         unit_id: int,
@@ -820,8 +1038,11 @@ class Database:
         - 人工标签(``source='user'``)与事件标签(``source='ocr'``)不会被覆盖;
         - 同一标签有多个机器来源时, 后写的(模型分更高/更具体)覆盖前一个,
           保证 ``score/model_name`` 不丢;
-        - ``sync=True`` 时立即刷新检索索引(增量补标签的场景用)。
+        - ``sync=True`` 时立即刷新检索索引(增量补标签的场景用);
+        - 标签按 **(dimension_key, name)** 定位(ADR 0008): 同名标签在不同维度是
+          两条记录, 所以必须先按素材类型 + 类别算出维度, 不能按全局名称查。
         """
+        kind = ""
         for item in tags:
             if isinstance(item, TagHit):
                 name, hit = item.name, item
@@ -833,14 +1054,41 @@ class Database:
                 )
             if not name:
                 continue
+            if not kind:
+                kind = self.unit_kind(unit_id)
             category = str(getattr(hit, "category", "") or "").strip()
+            dim = str(getattr(hit, "dimension_key", "") or "").strip()
+            if not dim:
+                if not category:
+                    bucket = "audio" if kind == "audio" else "visual"
+                    category = _NAME_CATEGORY[bucket].get(name, "")
+                dim = dimension_key(category, kind)
             row = self._conn.execute(
-                "SELECT id, category FROM tags WHERE name = ?", (name,)
+                "SELECT id, category FROM tags WHERE dimension_key = ? AND name = ?",
+                (dim, name),
             ).fetchone()
+            if row is None and not dim.endswith(".other"):
+                # 之前按无名类别落在 {kind}.other 的行: 类别明确后把它搬到正确维度,
+                # 而不是再建一条同名标签(否则同一单元会同时挂两个同名标签)。
+                row = self._conn.execute(
+                    "SELECT id, category FROM tags WHERE dimension_key = ? AND name = ?",
+                    (f"{kind}.other", name),
+                ).fetchone()
+                if row is not None:
+                    taken = self._conn.execute(
+                        "SELECT 1 FROM tags WHERE dimension_key = ? AND name = ?", (dim, name)
+                    ).fetchone()
+                    if taken is None:
+                        self._conn.execute(
+                            "UPDATE tags SET dimension_key = ?, category = ? WHERE id = ?",
+                            (dim, category or row["category"] or "其他", row["id"]),
+                        )
+                    else:
+                        row = None
             if row is None:
                 cur = self._conn.execute(
-                    "INSERT INTO tags(name, category) VALUES (?, ?)",
-                    (name, category or "其他"),
+                    "INSERT INTO tags(name, category, dimension_key) VALUES (?, ?, ?)",
+                    (name, category or "其他", dim),
                 )
                 tag_id = cur.lastrowid
             else:
@@ -852,17 +1100,20 @@ class Database:
                     )
             self._conn.execute(
                 "INSERT INTO unit_tags"
-                "(unit_id, tag_id, source, score, confidence, model_name, model_version, status) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?) "
+                "(unit_id, tag_id, source, score, confidence, model_name, model_version,"
+                " status, support_count, frame_count) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) "
                 "ON CONFLICT(unit_id, tag_id) DO UPDATE SET "
                 "source=excluded.source, score=excluded.score, "
                 "confidence=excluded.confidence, model_name=excluded.model_name, "
-                "model_version=excluded.model_version, status=excluded.status "
+                "model_version=excluded.model_version, status=excluded.status, "
+                "support_count=excluded.support_count, frame_count=excluded.frame_count "
                 "WHERE unit_tags.source IS NULL "
                 "OR unit_tags.source NOT IN ('user', 'ocr')",
                 (
                     unit_id, tag_id, hit.source or source, hit.score, hit.confidence,
                     hit.model_name, hit.model_version, hit.status or status,
+                    getattr(hit, "support_count", None), getattr(hit, "frame_count", None),
                 ),
             )
         if sync:
@@ -870,6 +1121,101 @@ class Database:
 
     # 向后兼容的私有别名(events.py/gallery.py 早期调用点)
     _add_scene_tags = add_unit_tags
+
+    # ---- 字幕标签(以 screen 判定为准) ----
+    def set_unit_subtitle_tag(
+        self, unit_id: int, has_subtitle: bool, *, source: str = "cv"
+    ) -> None:
+        """把单元的字幕标签改成判定结果。
+
+        人工标签(``source='user'``)优先，不覆盖；机器标签与旧库遗留的无来源标签
+        全部清掉再写一条，避免「有字幕」「无字幕」同时存在。
+        """
+        dim = dimension_key("字幕", self.unit_kind(unit_id))
+        rows = self._conn.execute(
+            "SELECT id FROM tags WHERE dimension_key = ? AND name IN (?, ?)",
+            (dim, *SUBTITLE_TAG_NAMES),
+        ).fetchall()
+        ids = [int(r["id"]) for r in rows]
+        has_user = False
+        if ids:
+            placeholders = ",".join("?" * len(ids))
+            has_user = self._conn.execute(
+                f"SELECT 1 FROM unit_tags WHERE unit_id = ? AND tag_id IN ({placeholders}) "
+                "AND source = 'user' LIMIT 1",
+                (unit_id, *ids),
+            ).fetchone() is not None
+            self._conn.execute(
+                f"DELETE FROM unit_tags WHERE unit_id = ? AND tag_id IN ({placeholders}) "
+                "AND (source IS NULL OR source != 'user')",
+                (unit_id, *ids),
+            )
+        if has_user:
+            self._sync_fts(unit_id)
+            return
+        name = "有字幕" if has_subtitle else "无字幕"
+        self.add_unit_tags(
+            unit_id,
+            [TagHit(name=name, source=source, category="字幕")],
+            source=source,
+            sync=True,
+        )
+
+    def reconcile_subtitle_tags(self, cfg: Optional[ScreenConfig] = None) -> int:
+        """按逐帧行框重判字幕并校正标签；返回标签改动条数。
+
+        只处理 ``screen_version > 0``（真正判过）的单元；人工标签优先。
+        ``ocr_frames`` 就在库里，重判是毫秒级、不碰视频，所以老库也能在
+        ``ocr-facts`` 时顺手用新的字幕几何规则纠正 ``has_subtitle`` 与标签。
+        """
+        screen_cfg = cfg or ScreenConfig()
+        rows = self._conn.execute(
+            "SELECT u.id AS id, u.ocr_frames AS ocr_frames, u.text_score AS text_score, "
+            "  u.has_subtitle AS has_subtitle, u.subtitle_band AS subtitle_band, "
+            "  (SELECT COUNT(*) FROM unit_tags ut JOIN tags t ON t.id = ut.tag_id "
+            "    WHERE ut.unit_id = u.id AND t.name IN (?, ?) "
+            "      AND (ut.source IS NULL OR ut.source != 'user')) AS n, "
+            "  (SELECT t.name FROM unit_tags ut JOIN tags t ON t.id = ut.tag_id "
+            "    WHERE ut.unit_id = u.id AND t.name IN (?, ?) "
+            "      AND (ut.source IS NULL OR ut.source != 'user') LIMIT 1) AS tag, "
+            "  (SELECT COUNT(*) FROM unit_tags ut JOIN tags t ON t.id = ut.tag_id "
+            "    WHERE ut.unit_id = u.id AND t.name IN (?, ?) "
+            "      AND ut.source = 'user') AS user_n "
+            "  FROM units u "
+            " WHERE u.screen_version IS NOT NULL AND u.screen_version > 0",
+            (
+                *SUBTITLE_TAG_NAMES,
+                *SUBTITLE_TAG_NAMES,
+                *SUBTITLE_TAG_NAMES,
+            ),
+        ).fetchall()
+        changed = 0
+        for row in rows:
+            if int(row["user_n"] or 0) > 0:
+                continue      # 人工标注优先
+            verdict = screenmod.judge(row["ocr_frames"], row["text_score"], screen_cfg)
+            if verdict.version:
+                looks_subtitle = bool(verdict.has_subtitle)
+                old_band = float(row["subtitle_band"] or 0.0)
+                if (
+                    bool(verdict.has_subtitle) != bool(row["has_subtitle"])
+                    or abs(float(verdict.subtitle_band) - old_band) > 1e-6
+                ):
+                    self._conn.execute(
+                        "UPDATE units SET has_subtitle = ?, subtitle_band = ? WHERE id = ?",
+                        (1 if verdict.has_subtitle else 0, verdict.subtitle_band,
+                         int(row["id"])),
+                    )
+            else:
+                # 行框坏了：保留库里原判定，只按旧值补标签
+                looks_subtitle = bool(row["has_subtitle"])
+            desired = "有字幕" if looks_subtitle else "无字幕"
+            if int(row["n"] or 0) == 1 and row["tag"] == desired:
+                continue
+            self.set_unit_subtitle_tag(int(row["id"]), looks_subtitle)
+            changed += 1
+        self._conn.commit()
+        return changed
 
     def replace_tags_by_source(
         self,
@@ -958,35 +1304,129 @@ class Database:
         单元 —— 人工描述(``description_source='user'``)永远排除, 不会被覆盖。
         ``ids`` 用于只重跑候选池里的若干单元(增量实验), 不必全库重跑。
         """
+        sql, params = _caption_sql(redo=redo, ids=ids, asset_id=asset_id, limit=limit)
+        return [dict(r) for r in self._conn.execute(sql, params)]
+
+    def units_missing_screen(
+        self,
+        asset_id: Optional[int] = None,
+        *,
+        limit: int = 0,
+        force: bool = False,
+        version: int = 1,
+    ) -> list[dict[str, Any]]:
+        """列出要补事实/重判画面判定的单元。
+
+        三类单元都要处理:
+
+        - ``ocr_frames IS NULL``: 没采过帧, 只能重新抽帧 OCR;
+        - ``screen_version IS NULL``: 有行框但没判过(事实列比判定列先上线);
+        - ``screen_version < version``: 判定规则/词表变过, 结果过期 —— 有行框的零 OCR 重判。
+
+        ``force=True`` 则全部重来(换了取帧策略/分辨率时用)。
+        """
         sql = [
-            """SELECT u.id, u.idx, u.start_time, u.end_time, u.duration, u.asset_id,
-                      u.description, u.description_at, u.description_source,
-                      a.kind AS asset_kind, a.path AS asset_path, a.name AS asset_name
-                 FROM units u JOIN assets a ON a.id = u.asset_id
-                WHERE a.kind != 'audio'"""
+            """SELECT u.id, u.asset_id, u.idx, u.start_time, u.end_time, u.duration,
+                      u.ocr_frames, u.text_score, u.content,
+                      a.kind AS asset_kind, a.path AS asset_path
+                 FROM units u JOIN assets a ON a.id = u.asset_id"""
         ]
         params: list[Any] = []
-        if redo:
-            sql.append(
-                "AND u.description IS NOT NULL AND u.description != '' "
-                "AND COALESCE(u.description_source, '') != 'user'"
-            )
-        else:
-            sql.append(
-                "AND (u.description IS NULL OR u.description = '') "
-                "AND (u.description_source IS NULL OR u.description_source = '')"
-            )
-        if ids:
-            uniq = list(dict.fromkeys(int(i) for i in ids))
-            sql.append(f"AND u.id IN ({','.join('?' * len(uniq))})")
-            params.extend(uniq)
+        sql.append("WHERE u.asset_id = ?" if asset_id is not None else "WHERE 1 = 1")
         if asset_id is not None:
-            sql.append("AND u.asset_id = ?")
             params.append(int(asset_id))
+        if not force:
+            sql.append(
+                "AND (u.ocr_frames IS NULL OR u.screen_version IS NULL "
+                "OR u.screen_version < ?)"
+            )
+            params.append(int(version))
         sql.append("ORDER BY u.asset_id, u.idx")
         if limit:
             sql.append(f"LIMIT {int(limit)}")
         return [dict(r) for r in self._conn.execute(" ".join(sql), params)]
+
+    def update_unit_facts(
+        self, unit_id: int, text_lines: int, ocr_frames: str
+    ) -> None:
+        """写入单个单元的画面文字事实(行数 / 逐帧行框 JSON)。"""
+        self._conn.execute(
+            "UPDATE units SET text_lines = ?, ocr_frames = ? WHERE id = ?",
+            (int(text_lines), ocr_frames or "", int(unit_id)),
+        )
+
+    def update_unit_screen(
+        self,
+        unit_id: int,
+        *,
+        is_ad: bool,
+        ad_hits: str,
+        text_card: bool,
+        text_level: str,
+        has_subtitle: bool,
+        subtitle_band: float,
+        screen_version: int,
+    ) -> None:
+        """写入单个单元的画面判定(广告 / 字卡 / 文字量 / 字幕带 + 规则版本)。"""
+        self._conn.execute(
+            "UPDATE units SET is_ad = ?, ad_hits = ?, text_card = ?, text_level = ?, "
+            "has_subtitle = ?, subtitle_band = ?, screen_version = ? WHERE id = ?",
+            (
+                int(bool(is_ad)),
+                ad_hits or None,
+                int(bool(text_card)),
+                text_level or None,
+                int(bool(has_subtitle)),
+                float(subtitle_band),
+                int(screen_version),
+                int(unit_id),
+            ),
+        )
+
+    def screen_coverage(self, version: int = 1) -> tuple[int, int]:
+        """(已按当前规则判过的单元数, 视频/图片单元总数), 用于打印覆盖率。"""
+        total = self._conn.execute(
+            "SELECT COUNT(*) FROM units u JOIN assets a ON a.id = u.asset_id "
+            "WHERE a.kind != 'audio'"
+        ).fetchone()[0]
+        done = self._conn.execute(
+            "SELECT COUNT(*) FROM units u JOIN assets a ON a.id = u.asset_id "
+            "WHERE a.kind != 'audio' AND u.screen_version >= ?",
+            (int(version),),
+        ).fetchone()[0]
+        return int(done), int(total)
+
+    def update_unit_emotion(
+        self,
+        unit_id: int,
+        valence: Optional[float],
+        arousal: Optional[float],
+        model: str = "",
+        version: str = "",
+    ) -> None:
+        """写入单个单元的情绪双轴(``caption`` 命令用; 人工描述不受影响)。
+
+        ``None`` 表示本次没判出来, **不清旧值** —— 与 :func:`_emotion_values` 的
+        old 兜底一致, 避免一次失败的实验把库里已有的坐标抹掉。
+        """
+        sets: list[str] = []
+        params: list[Any] = []
+        if valence is not None:
+            sets.append("valence = ?")
+            params.append(float(valence))
+        if arousal is not None:
+            sets.append("arousal = ?")
+            params.append(float(arousal))
+        if model:
+            sets.append("emotion_model = ?")
+            params.append(model)
+        if version:
+            sets.append("emotion_version = ?")
+            params.append(version)
+        if not sets:
+            return
+        params.append(int(unit_id))
+        self._conn.execute(f"UPDATE units SET {', '.join(sets)} WHERE id = ?", params)
 
     def update_unit_description(
         self, unit_id: int, description: str, source: str = "vlm", model: str = ""
@@ -1394,10 +1834,10 @@ class Database:
     # ---- 标签 ----
     def list_tags(self) -> list[dict[str, Any]]:
         rows = self._conn.execute(
-            "SELECT name, category, "
+            "SELECT name, category, dimension_key, "
             "(SELECT COUNT(*) FROM unit_tags ut JOIN tags t ON t.id = ut.tag_id "
             " WHERE t.id = tags.id) AS cnt "
-            "FROM tags ORDER BY category, name"
+            "FROM tags ORDER BY dimension_key, name"
         ).fetchall()
         return [dict(r) for r in rows]
 
@@ -1411,6 +1851,41 @@ def _feature_value(feat: UnitFeatures, name: str) -> Any:
     return value
 
 
+def _facts_values(r: UnitResult, old: Optional[dict[str, Any]] = None) -> tuple[Any, ...]:
+    """画面文字事实 + 判定(与 ``_UNIT_SET_COLUMNS`` 里那 9 列同序)。
+
+    事实三列: ``ocr_frames`` 为 NULL 表示「没算过」, 空 JSON 表示「算过且没有文字」,
+    两者不能混。判定六列: ``screen_version`` 为 NULL 表示「没判过」, 生成侧跳过该切片。
+
+    本次没算(OCR 不可用/未开启)时保留旧值, 别把已有事实或判定抹成 NULL。
+    """
+    if not r.ocr_frames:
+        if old is not None and old.get("ocr_frames"):
+            return (
+                old.get("text_lines"),
+                old.get("subtitle_band"),
+                old.get("ocr_frames"),
+                old.get("is_ad"),
+                old.get("ad_hits"),
+                old.get("text_card"),
+                old.get("text_level"),
+                old.get("has_subtitle"),
+                old.get("screen_version"),
+            )
+        return (None,) * 9
+    return (
+        int(r.text_lines or 0),
+        float(r.subtitle_band or 0.0),
+        r.ocr_frames,
+        int(bool(r.is_ad)),
+        r.ad_hits or None,
+        int(bool(r.text_card)),
+        r.text_level or None,
+        int(bool(r.has_subtitle)),
+        int(r.screen_version) if r.screen_version else None,
+    )
+
+
 def _unit_values(
     r: UnitResult,
     description: str,
@@ -1419,6 +1894,7 @@ def _unit_values(
     desc_at: Optional[str],
     ocr_text: str,
     clip_path: Optional[str] = None,
+    old: Optional[dict[str, Any]] = None,
 ) -> tuple[Any, ...]:
     """与 ``_UNIT_SET_COLUMNS`` 顺序一致(不含 asset_id)。"""
     u, cls, feat = r.unit, r.tags, r.features
@@ -1428,9 +1904,31 @@ def _unit_values(
         r.clip_path if clip_path is None else clip_path,
         description or None, desc_source or None, desc_model, desc_at,
         ocr_text or None, searchmod.tokens_text(ocr_text) or None,
+        *_facts_values(r, old),
         json.dumps(feat.extra, ensure_ascii=False) if feat.extra else None,
     )
-    return head + tuple(_feature_value(feat, name) for name in _UNIT_FEATURE_COLUMNS)
+    return (
+        head
+        + tuple(_feature_value(feat, name) for name in _UNIT_FEATURE_COLUMNS)
+        + _emotion_values(r, old)
+    )
+
+
+def _emotion_values(
+    r: UnitResult, old: Optional[dict[str, Any]] = None
+) -> tuple[Any, ...]:
+    """情绪双轴四列(与 ``_EMOTION_COLUMNS`` 同序)。
+
+    本次没判出来(模型不可用/输出缺字段)时保留旧值 —— 与 :func:`_facts_values`
+    的 old 兜底同一个道理: 重跑不该把已有坐标抹成 NULL。空字符串一律写 NULL。
+    """
+    out: list[Any] = []
+    for name in _EMOTION_COLUMNS:
+        value = getattr(r, name, None)
+        if (value is None or value == "") and old is not None:
+            value = old.get(name)
+        out.append(None if value == "" else value)
+    return tuple(out)
 
 
 def _text_for(

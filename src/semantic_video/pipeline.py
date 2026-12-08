@@ -18,7 +18,7 @@ import numpy as np
 
 from . import __version__
 from . import audio as audiomod
-from . import caption, clap, db as dbmod, detection, evidence, features, media, ocr, output, role as rolemod, semantic, subshot, tags
+from . import caption, clap, db as dbmod, detection, evidence, features, media, ocr, output, role as rolemod, screen, semantic, subshot, tags, textfacts
 from .config import ClapConfig, Config, embedding_key
 from .models import (
     KIND_AUDIO, KIND_VIDEO, MediaUnit, TagHit, UnitFeatures, UnitResult, UnitTags, tag_hits,
@@ -84,6 +84,15 @@ def _result_to_json(r: UnitResult) -> dict[str, Any]:
         "description": r.description,
         "description_source": r.description_source,
         "description_model": r.description_model,
+        "text_lines": r.text_lines,
+        "ocr_frames": r.ocr_frames,
+        "is_ad": r.is_ad,
+        "ad_hits": r.ad_hits,
+        "text_card": r.text_card,
+        "text_level": r.text_level,
+        "has_subtitle": r.has_subtitle,
+        "subtitle_band": r.subtitle_band,
+        "screen_version": r.screen_version,
     }
 
 
@@ -97,6 +106,15 @@ def _result_from_json(d: dict[str, Any], unit: MediaUnit) -> UnitResult:
         description=d.get("description", ""),
         description_source=d.get("description_source", ""),
         description_model=d.get("description_model", ""),
+        text_lines=int(d.get("text_lines") or 0),
+        ocr_frames=d.get("ocr_frames", ""),
+        is_ad=bool(d.get("is_ad")),
+        ad_hits=d.get("ad_hits", ""),
+        text_card=bool(d.get("text_card")),
+        text_level=d.get("text_level", ""),
+        has_subtitle=bool(d.get("has_subtitle")),
+        subtitle_band=float(d.get("subtitle_band") or 0.0),
+        screen_version=int(d.get("screen_version") or 0),
     )
 
 
@@ -131,24 +149,63 @@ def _ensure_clap_model(cfg: Config, model_pack: Any) -> Optional["clap.ClapPack"
 
 
 def _vlm_hits(res: caption.CaptionResult, cfg: Config) -> list[TagHit]:
-    """VLM 输出的情绪/景别/内容 -> 带来源与类别的标签。
+    """VLM 输出的情绪/景别/内容 -> 带来源、类别与多帧证据的标签。
 
     ``category`` 显式给: 词表里新增、预置字典里还没有的词, 不带类别会被 db
     归到「其他」, 之后按维度过滤就找不到它们。
+
+    ``support_count`` / ``frame_count`` 只对**多帧**运行写(≥2 帧): 单帧运行写 1/1
+    会让前端把「只看了一帧」误读成「多帧一致」, 与 NULL(无证据)无法区分。
     """
     pairs: list[tuple[str, str]] = [(m, "情绪") for m in res.mood]
     if res.shot_scale:
         pairs.append((res.shot_scale, "景别"))
     if res.content:
         pairs.append((res.content, "内容"))
+    for name, category in (
+        (res.crowd, "人群"), (res.era, "时代"), (res.usage, "用途"), (res.objects, "物件"),
+    ):
+        if name:
+            pairs.append((name, category))
     version = caption.model_version()
-    return [
-        TagHit(
-            name=n, source="vlm", category=category,
-            model_name=cfg.caption.model, model_version=version,
+    frames = int(res.frame_count or 0)
+    hits: list[TagHit] = []
+    for name, category in pairs:
+        support = res.support.get(f"{category}:{name}") if frames >= 2 else None
+        # 没有 support 的标签不写 frame_count: vote_scope="mood" 下景别/内容只来自
+        # 「最完整那一帧」, 写 "3 帧" 会让人以为它做了多帧一致判定。
+        frame_count = frames if (frames >= 2 and support is not None) else None
+        # 低于半数支持才算「多帧不一致」; 一致(support == frame_count)仍是 detected,
+        # confirmed 只留给人工标注 —— 模型没有校准过的概率, 不给它这个状态。
+        status = "detected"
+        if support is not None and frame_count and support * 2 < frame_count:
+            status = "uncertain"
+        hits.append(
+            TagHit(
+                name=name, source="vlm", category=category,
+                model_name=cfg.caption.model, model_version=version,
+                status=status, support_count=support, frame_count=frame_count,
+            )
         )
-        for n, category in pairs
-    ]
+    return hits
+
+
+def _emotion_fields(
+    res: Optional[caption.CaptionResult], cfg: Config
+) -> dict[str, Any]:
+    """``UnitResult`` 的情绪双轴四字段(ADR 0009)。
+
+    两个坐标都缺时连模型名/版本一起不写: 只写模型名会看起来像「判过但值为空」,
+    而 NULL 的含义是「没判过」, 两者不能混。
+    """
+    if res is None or (res.valence is None and res.arousal is None):
+        return {}
+    return {
+        "valence": res.valence,
+        "arousal": res.arousal,
+        "emotion_model": cfg.caption.model,
+        "emotion_version": caption.model_version(),
+    }
 
 
 def process_asset(
@@ -252,11 +309,27 @@ def process_video(
                     )
                     feat.rms, feat.zcr = rms, zcr
                     feat.speech_ratio, feat.music_ratio, feat.silence_ratio = speech, music, silence
+                # 画面文字事实 + 判定: 复用同一批采样帧(全分辨率), 只多花 OCR 时间,
+                # 不再 seek。判定先于标签计算: 「文字量」维度直接用它的 text_level;
+                # 没算过(ocr_frames 为空)时不产文字量标签, 也不写 screen_version。
                 cls = semantic.classify(sc, feat, cfg.semantic, audio_available=info.has_audio)
-                cv_tags = tags.derive_tags(feat, cfg.tagging)  # 字幕/光线/色调/运镜/动态
+                t_facts = time.time()
+                facts = textfacts.analyze_frames(samples, cfg.ocr)
+                verdict = screen.judge(
+                    facts.ocr_frames, feat.text_score, cfg.screen, content=cls.content
+                )
+                facts_cost = time.time() - t_facts
+                cv_tags = tags.derive_tags(  # 字幕/光线/色调/运镜/动态/文字量
+                    feat,
+                    cfg.tagging,
+                    text_level=verdict.text_level if verdict.version else "",
+                    # 字幕以逐帧行框判定为准；没判过才退回 lower_text_score
+                    has_subtitle=verdict.has_subtitle if verdict.version else None,
+                )
                 hits = tag_hits(cv_tags, "cv")
                 description = ""
-                cv_cost = time.time() - t_cv
+                cap_res: Optional[caption.CaptionResult] = None
+                cv_cost = time.time() - t_cv - facts_cost
                 vlm_cost = 0.0
                 if model_pack is not None:
                     t_vlm = time.time()
@@ -272,6 +345,16 @@ def process_video(
                     description=description,
                     description_source="vlm" if description else "",
                     description_model=cfg.caption.model if description else "",
+                    text_lines=facts.text_lines,
+                    ocr_frames=facts.ocr_frames,
+                    is_ad=verdict.is_ad,
+                    ad_hits=verdict.ad_hits,
+                    text_card=verdict.text_card,
+                    text_level=verdict.text_level if verdict.version else "",
+                    has_subtitle=verdict.has_subtitle,
+                    subtitle_band=verdict.subtitle_band,
+                    screen_version=verdict.version,
+                    **_emotion_fields(cap_res, cfg),
                 )
                 results.append(r)
                 pending.append(r)
@@ -282,7 +365,10 @@ def process_video(
                     # 只写这批, 不删还没跑到的旧单元(否则下次重跑会把它们当删除)
                     db.replace_units(asset_id, pending, prune=False)
                     pending.clear()
-                log.debug("单元 %d: CV %.2fs + VLM %.2fs", i, cv_cost, vlm_cost)
+                log.debug(
+                    "单元 %d: CV %.2fs + VLM %.2fs + 文字事实 %.2fs",
+                    i, cv_cost, vlm_cost, facts_cost,
+                )
                 if i % step == 0 or i == total:
                     elapsed = time.time() - t0
                     eta = elapsed / i * (total - i)
@@ -365,6 +451,7 @@ def process_image(path: str, cfg: Config, caption_model: Any = _UNSET) -> int:
 
     model_pack = _ensure_caption_model(cfg, caption_model)
     description = ""
+    cap_res: Optional[caption.CaptionResult] = None
     if model_pack is not None:
         cap_res = caption.describe_image(path, model_pack, cfg.caption)
         description = cap_res.description
@@ -378,6 +465,7 @@ def process_image(path: str, cfg: Config, caption_model: Any = _UNSET) -> int:
         description_source="vlm" if description else "",
         description_model=cfg.caption.model if description else "",
         ocr_text=ocr_text,
+        **_emotion_fields(cap_res, cfg),
     )
 
     with dbmod.Database(dbmod.db_path(cfg)) as db:

@@ -13,16 +13,22 @@ import tempfile
 import time
 from collections import Counter
 from dataclasses import dataclass, field
-from typing import Any, Optional
+from typing import Any, Optional, TypeVar
 
 import cv2
 import numpy as np
 
-from .config import MOOD_LABELS, SHOT_SCALE_LABELS, CaptionConfig, build_caption_prompt
+from .config import (
+    AROUSAL_LABELS, AROUSAL_VALUES, CAPTION_FIELDS, CROWD_LABELS, DESCRIPTION_FIELDS,
+    ERA_LABELS, MOOD_LABELS, OBJECT_LABELS, SHOT_SCALE_LABELS, USE_LABELS,
+    VALENCE_LABELS, VALENCE_VALUES, CaptionConfig, build_caption_prompt,
+)
 from .features import _read_at
 from .models import MediaUnit
 
 log = logging.getLogger(__name__)
+
+_T = TypeVar("_T")
 
 # 词表唯一来源在 config.py(prompt / 解析 / 标签字典共用), 这里只做形状转换。
 # 情绪保持声明顺序: 子串匹配命中多个时按顺序取前 2 个(与初版行为一致)。
@@ -39,23 +45,91 @@ CONTENT_SYNONYMS = {
     "女孩": "人物", "男孩": "人物", "老人": "人物", "小孩": "人物",
     "孩子": "人物", "农夫": "人物", "农民": "人物", "囚犯": "人物",
     "马": "动物", "牛": "动物", "狗": "动物", "猫": "动物", "鸟": "动物",
-    "房子": "建筑", "房屋": "建筑", "谷仓": "建筑", "农舍": "建筑",
+    "房子": "建筑", "房屋": "建筑", "谷仓": "建筑", "农舍": "建筑", "雕像": "建筑",
     "车": "车辆", "马车": "车辆", "汽车": "车辆",
+    "船": "车辆", "船只": "车辆", "飞机": "车辆", "火车": "车辆", "自行车": "车辆",
     "树": "风景", "山": "风景", "田野": "风景", "草地": "风景",
+    # balanced 变体爱说具体主体(A/B 实测内容字段 29/200 因这些词被丢)
+    "自然": "风景", "自然物": "风景", "天空": "风景", "海": "风景", "雪": "风景",
+    "家具": "物品", "食物": "物品", "餐具": "物品", "手机": "物品",
+    "电脑": "物品", "书": "物品", "画": "物品", "衣服": "物品",
 }
+
+# 物件: prompt 的物件词表是粗类目(家具/食物/电子设备…), 模型却爱说具体名词
+# (手机/床单/酒杯/帽子)。不做归一, 整个物件字段会被丢掉 —— A/B 实测 balanced 变体
+# 57/200 因此丢物件, base 也有 21/200。这里只做"具体名词 -> 类目"的映射,
+# 不改词表(不新增标签, 维度键与唯一约束都不动), 未列出的词仍然丢弃。
+OBJECT_SYNONYMS = {
+    "手机": "电子设备", "电脑": "电子设备", "电视": "电子设备", "相机": "电子设备",
+    "耳机": "电子设备", "屏幕": "电子设备", "平板": "电子设备", "键盘": "电子设备",
+    "笔记本": "电子设备", "显示器": "电子设备", "电话": "电子设备",
+    "船": "交通工具", "船只": "交通工具", "火车": "交通工具", "飞机": "交通工具",
+    "自行车": "交通工具", "摩托": "交通工具", "马车": "交通工具",
+    "床": "家具", "床单": "家具", "被子": "家具", "枕头": "家具", "沙发": "家具",
+    "桌子": "家具", "椅子": "家具", "书架": "家具", "柜子": "家具", "门窗": "家具",
+    "水果": "食物", "面包": "食物", "菜": "食物", "肉": "食物", "蛋糕": "食物",
+    "咖啡": "食物", "酒杯": "食物", "酒瓶": "食物", "碗": "食物", "盘子": "食物",
+    "树": "自然物", "花": "自然物", "山": "自然物", "海": "自然物", "天空": "自然物",
+    "雪": "自然物", "石头": "自然物",
+    "枪": "武器", "刀": "武器", "剑": "武器", "弓箭": "武器",
+    "帽子": "其他物件", "衣服": "其他物件", "鞋": "其他物件", "烟斗": "其他物件",
+    "雕像": "其他物件", "画": "其他物件", "书": "其他物件", "钥匙": "其他物件",
+    "伞": "其他物件", "玩具": "其他物件",
+}
+
+# 效价的解析别名: 模型偶尔把「中性」缩写成「中」(与唤醒档位同字, 只认精确值)。
+# 40 单元实测: balanced 变体有 45% 写成「效价：中」, 不加别名会被当成"没判出来"。
+VALENCE_ALIASES: dict[str, str] = {"中": "中性"}
+
+# 单值维度: (CaptionResult 字段名, 中文维度名)。中文名用于 support 的键("景别:全景")。
+SINGLE_VALUE_FIELDS: tuple[tuple[str, str], ...] = (
+    ("shot_scale", "景别"), ("content", "内容"), ("crowd", "人群"),
+    ("era", "时代"), ("usage", "用途"), ("objects", "物件"),
+)
 
 
 @dataclass
 class CaptionResult:
-    """Qwen 单场景输出: 描述 + 三个语义标签维度。"""
+    """Qwen 单场景输出: 描述 + 离散语义维度 + 情绪双轴 + 多帧证据。
+
+    ``valence`` / ``arousal`` 是 ADR 0009 的连续坐标(由档位映射而来, 不是概率);
+    ``support`` / ``frame_count`` 是多帧投票的证据: 前者是「哪个取值被几帧支持」,
+    后者是成功解析的帧数。3/3 只代表多帧一致, 不等于人工确认。
+    """
 
     description: str = ""
     mood: list[str] = field(default_factory=list)   # 情绪标签(1~2 个)
     shot_scale: str = ""                             # 景别
     content: str = ""                                # 内容主体类别
+    crowd: str = ""                                  # 人群规模(无人/单人/双人/多人/人群)
+    era: str = ""                                    # 时代感
+    usage: str = ""                                  # 这段镜头适合怎么用
+    objects: str = ""                                # 画面里的主要物件类别
+    valence: Optional[float] = None                  # 效价 -1/0/1(负面/中性/正面)
+    arousal: Optional[float] = None                  # 唤醒 0/1/2(低/中/高)
+    support: dict[str, int] = field(default_factory=dict)  # "情绪:紧张" -> 支持帧数
+    frame_count: int = 0                             # 成功解析的帧数(丢弃的帧不计)
     # 原始输出(逐帧拼接)与是否撞上 max_tokens —— --dump 与质量排查用
     raw: str = ""
     truncated: bool = False
+
+    def to_dict(self) -> dict[str, Any]:
+        """结构化字段(不含 raw/support)。
+
+        ``caption --dump`` 与 A/B 的 ``raw.jsonl`` 共用这份 schema, 下游脚本只写一套解析。
+        """
+        return {
+            "description": self.description,
+            "mood": list(self.mood),
+            "valence": self.valence,
+            "arousal": self.arousal,
+            "shot_scale": self.shot_scale,
+            "content": self.content,
+            "crowd": self.crowd,
+            "era": self.era,
+            "usage": self.usage,
+            "objects": self.objects,
+        }
 
 
 def model_version() -> str:
@@ -107,7 +181,7 @@ def _generate(
 
     model = model_pack["model"]
     processor = model_pack["processor"]
-    prompt_text = mcfg.prompt or build_caption_prompt()
+    prompt_text = mcfg.prompt or build_caption_prompt(mcfg.prompt_variant)
     prompt = apply_chat_template(
         processor, config=model.config, prompt=prompt_text, num_images=1
     )
@@ -213,16 +287,28 @@ def _clean(v: str) -> str:
     return v.strip().strip("。．.；;，,、/ ")
 
 
+def _object_label(text: str) -> str:
+    """物件: 先按词表(容忍修饰), 再按「具体名词 -> 粗类目」同义词归一, 都不中则丢弃。"""
+    exact = _pick(text, OBJECT_LABELS)
+    if exact:
+        return exact
+    raw = _clean(text)
+    for word, label in OBJECT_SYNONYMS.items():
+        if word in raw:
+            return label
+    return ""
+
+
 def _parse(text: str) -> CaptionResult:
     """把 Qwen 的分行输出解析为结构化结果(容忍行序/标点/多余内容)。
 
-    描述只保留 场景/人物/动作/叙事 四行 —— 这是与下游 genVideo 的稳定契约。
+    字段全集来自 :data:`config.CAPTION_FIELDS`(唯一来源); 描述只保留
+    场景/人物/动作/叙事 四行 —— 这是与下游 genVideo 的稳定契约。
     """
     fields: dict[str, str] = {}
-    keys = ("场景", "人物", "动作", "叙事", "情绪", "景别", "内容")
     for line in text.splitlines():
         line = line.strip()
-        for key in keys:
+        for key in CAPTION_FIELDS:
             m = re.match(rf"{key}\s*[:：]\s*(.+)$", line)
             if m:
                 fields[key] = _clean(m.group(1))
@@ -230,7 +316,7 @@ def _parse(text: str) -> CaptionResult:
 
     res = CaptionResult()
     # 描述 = 场景/人物/动作/叙事 四行拼接(缺失字段跳过)
-    desc_parts = [f"{k}：{fields[k]}" for k in ("场景", "人物", "动作", "叙事") if fields.get(k)]
+    desc_parts = [f"{k}：{fields[k]}" for k in DESCRIPTION_FIELDS if fields.get(k)]
     res.description = "\n".join(desc_parts) or text.strip()
 
     # 情绪: 在整个情绪串里按合法标签子串匹配(容忍"略带孤独"这类修饰)
@@ -246,7 +332,38 @@ def _parse(text: str) -> CaptionResult:
         elif raw in CONTENT_SYNONYMS:
             res.content = CONTENT_SYNONYMS[raw]
         # 其余未知词丢弃, 保持标签字典干净
+
+    # 附加维度: 只认词表内的值(模型偶尔会自造词), 缺字段/未知词一律留空
+    res.crowd = _pick(fields.get("人群"), CROWD_LABELS)
+    res.era = _pick(fields.get("时代"), ERA_LABELS)
+    res.usage = _pick(fields.get("用途"), USE_LABELS)
+    res.objects = _object_label(fields.get("物件", ""))
+
+    # 情绪双轴: 档位 -> 数值; 词表外的回答留 None(不猜中间值)
+    valence = _pick(fields.get("效价"), VALENCE_LABELS) or VALENCE_ALIASES.get(
+        fields.get("效价", "").strip(), ""
+    )
+    if valence:
+        res.valence = VALENCE_VALUES[valence]
+    arousal = _pick(fields.get("唤醒"), AROUSAL_LABELS)
+    if arousal:
+        res.arousal = AROUSAL_VALUES[arousal]
     return res
+
+
+def _pick(value: Optional[str], allowed: tuple[str, ...]) -> str:
+    """受限词表取值: 先整体包含匹配, 再容忍模型把「无物件/无人」简写成「无」。"""
+    raw = (value or "").strip()
+    if not raw:
+        return ""
+    for item in allowed:
+        if item in raw:
+            return item
+    if raw in ("无", "没有", "none", "None"):
+        for item in allowed:
+            if item.startswith("无"):
+                return item
+    return ""
 
 
 def _nearest_sample(
@@ -270,17 +387,106 @@ def _resize_for_model(frame: np.ndarray, image_size: int) -> np.ndarray:
     return frame
 
 
+def _completeness(r: CaptionResult) -> int:
+    """一帧解析出多少个字段(描述四行 + 情绪 + 单值维度 + 双轴)。"""
+    score = len([ln for ln in r.description.splitlines() if ln.strip()])
+    score += len(r.mood)
+    score += sum(1 for name, _ in SINGLE_VALUE_FIELDS if getattr(r, name))
+    score += int(r.valence is not None) + int(r.arousal is not None)
+    return score
+
+
+def _most_complete(results: list[CaptionResult]) -> CaptionResult:
+    """字段最完整的那一帧; 并列取靠前帧(``max`` 返回第一个最大值, 结果确定)。"""
+    return max(results, key=_completeness)
+
+
+def _vote(values: list[Optional[_T]], best_value: Optional[_T]) -> Optional[_T]:
+    """多帧多数投票(文本与数值共用)。
+
+    并列时取**最完整那一帧**的取值(它有画面位置, 不是随机挑); 全空返回 None。
+    """
+    kept = [v for v in values if v is not None and v != ""]
+    if not kept:
+        return None
+    counts = Counter(kept)
+    top = max(counts.values())
+    winners = [v for v in counts if counts[v] == top]
+    if len(winners) == 1:
+        return winners[0]
+    return best_value if best_value in winners else winners[0]
+
+
+def _merge_frames(
+    parsed: list[CaptionResult], *, vote_scope: str = "all",
+) -> CaptionResult:
+    """把多帧解析结果合并成一条(纯函数, 单测直接喂 ``_parse`` 的结果)。
+
+    ``vote_scope="mood"``: **只有情绪**按多帧投票, 描述/单值维度/双轴取最完整那一帧。
+    实测情绪逐帧一致率约 1/3, 景别/内容 84–88% —— 其余维度多帧几乎不改变结果,
+    却要多付 3 倍推理, 所以生产默认只给情绪投票(见 ``CaptionConfig.vote_scope``)。
+    这种模式下只有情绪标签带 ``support``, 其余维度不写证据(不伪造"1/3 支持")。
+    """
+    merged = CaptionResult()
+    if not parsed:
+        return merged
+    best = _most_complete(parsed)
+    merged.frame_count = len(parsed)
+    merged.description = best.description
+    mood_only = str(vote_scope or "all").lower() == "mood" and len(parsed) >= 2
+    merged.valence = best.valence if mood_only else _vote(
+        [r.valence for r in parsed], best.valence
+    )
+    merged.arousal = best.arousal if mood_only else _vote(
+        [r.arousal for r in parsed], best.arousal
+    )
+
+    support: dict[str, int] = {}
+    for name, label in SINGLE_VALUE_FIELDS:
+        if mood_only:
+            value = getattr(best, name) or ""
+        else:
+            value = _vote([getattr(r, name) for r in parsed], getattr(best, name)) or ""
+        if not value:
+            continue
+        setattr(merged, name, value)
+        if not mood_only:
+            support[f"{label}:{value}"] = sum(
+                1 for r in parsed if getattr(r, name) == value
+            )
+
+    mood_counts = Counter(m for r in parsed for m in r.mood)
+    if merged.frame_count == 1:
+        merged.mood = [m for m in MOOD_ORDERED if m in mood_counts][:2]
+    else:
+        # 多帧: 至少 2 帧支持才算达成一致(2 帧时即要求两帧都同意), 最多保留 2 个
+        keep = [m for m in MOOD_ORDERED if mood_counts[m] >= 2]
+        keep.sort(key=lambda m: (-mood_counts[m], MOOD_ORDERED.index(m)))
+        merged.mood = keep[:2]
+    for m in merged.mood:
+        support[f"情绪:{m}"] = mood_counts[m]
+    merged.support = support
+    return merged
+
+
 def _describe_frames(
     frames: list[np.ndarray], model_pack: dict[str, Any], mcfg: CaptionConfig
 ) -> CaptionResult:
-    """对若干帧逐帧生成语义并合并(描述拼接、标签取并集)。
+    """对若干帧逐帧生成语义, 再按**多数投票**合并(ADR 0009)。
 
-    每帧已当场重试过(见 ``_generate_with_retry``); 仍截断/退化的输出**丢弃**:
-    把「!!!...」这类复读文本写进库只会污染检索, 留空反而让下次增量自动补。
+    与旧行为(情绪取并集 / 单值先到先得 / 描述 " / " 拼接)的区别:
+
+    - 单值维度(景别/内容/人群/时代/用途/物件)取多数, 并列时取字段最完整那一帧的值;
+    - 情绪只保留被 ≥2 帧支持的取值(1 帧时按解析结果直接取), 并列按 ``MOOD_ORDERED``
+      顺序, 保证同一次运行结果确定;
+    - 效价/唤醒取数值多数(独立观察画面得出, 不由情绪标签查表);
+    - 描述取字段最完整的那一帧 —— 多段拼接会污染 FTS 与下游 genVideo 的分段契约。
+
+    每帧已当场重试过(见 ``_generate_with_retry``); 仍截断/退化的输出**丢弃**且
+    **不计入 frame_count**: 证据只数真正解析成功的帧, 3/3 才有"多帧一致"的含义。
     """
-    merged = CaptionResult()
-    seen_desc: list[str] = []
     raws: list[str] = []
+    parsed: list[CaptionResult] = []
     dropped = 0
     tmp_path = ""
     try:
@@ -297,30 +503,23 @@ def _describe_frames(
             if truncated or _is_degenerate(txt):
                 dropped += 1
                 log.warning(
-                    "丢弃截断/退化的语义输出(重试 %d 次仍失败), 该单元不入库",
+                    "丢弃截断/退化的语义输出(重试 %d 次仍失败), 该帧不计入证据",
                     int(mcfg.retry_truncated),
                 )
                 continue
-            r = _parse(txt)
-            if r.description:
-                seen_desc.append(r.description)
-            for m in r.mood:
-                if m not in merged.mood:
-                    merged.mood.append(m)
-            if not merged.shot_scale and r.shot_scale:
-                merged.shot_scale = r.shot_scale
-            if not merged.content and r.content:
-                merged.content = r.content
+            parsed.append(_parse(txt))
     finally:
         if tmp_path:
             try:
                 os.remove(tmp_path)
             except OSError:
                 pass
-    merged.description = " / ".join(seen_desc)
+
+    merged = _merge_frames(parsed, vote_scope=str(mcfg.vote_scope or "all"))
     merged.raw = "\n---\n".join(raws)
-    # 只有「一帧可用都没有」才算截断失败; 多帧里坏一帧不该让整条结果被丢弃
-    merged.truncated = bool(dropped) and not merged.description
+    if not merged.frame_count:
+        # 只有「一帧可用都没有」才算截断失败; 多帧里坏一帧不该让整条结果被丢弃
+        merged.truncated = bool(dropped)
     return merged
 
 
@@ -332,7 +531,9 @@ def scene_description(
     mcfg: CaptionConfig,
     frames: Optional[list[tuple[float, np.ndarray]]] = None,
 ) -> CaptionResult:
-    """对单个单元抽帧并生成结构化语义; 多帧时合并(描述拼接、标签取并集)。
+    """对单个单元抽帧并生成结构化语义; 多帧时按多数投票合并(见 ``_describe_frames``)。
+
+    取帧时刻: 1 帧取中点; 3 帧取 20%/50%/80%(不贴首尾, 避开转场边缘的混合帧)。
 
     ``frames`` 是特征阶段已采好的 ``[(时刻, 帧)]``; 传入时优先复用最近的一帧,
     省掉一次随机 seek(4K 上约 0.45s)。偏差超过 ``mcfg.reuse_max_gap`` 才回退 seek。
@@ -341,6 +542,10 @@ def scene_description(
     start = scene.start_time or 0.0
     end = scene.end_time if scene.end_time is not None else start
     duration = scene.duration or 0.0
+    # 时长门槛: 多帧推理是 3 倍成本, 短切/空镜的画面几乎不变, 给它多帧是浪费。
+    min_dur = float(mcfg.multi_frame_min_duration or 0.0)
+    if n > 1 and min_dur > 0 and duration < min_dur:
+        n = 1
     if n == 1:
         times = [start + duration / 2.0]
     else:

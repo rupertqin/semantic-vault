@@ -27,7 +27,11 @@ export function makeTestDb(file) {
       audio_role TEXT, role_score REAL, role_margin REAL, role_second TEXT, role_scores TEXT,
       role_source TEXT, UNIQUE(asset_id, idx)
     );
-    CREATE TABLE tags (id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE, category TEXT);
+    CREATE TABLE tags (
+      id INTEGER PRIMARY KEY, name TEXT NOT NULL, category TEXT,
+      dimension_key TEXT NOT NULL DEFAULT '',
+      UNIQUE(dimension_key, name)
+    );
     CREATE TABLE unit_tags (
       unit_id INTEGER NOT NULL, tag_id INTEGER NOT NULL, source TEXT, score REAL,
       confidence REAL, model_name TEXT, model_version TEXT, status TEXT,
@@ -58,16 +62,21 @@ export function makeTestDb(file) {
   insertAsset.run(2, '/tmp/b.avif', 'b.avif', 'image', 'image/avif', 512, 800, 600, 0, null, 0, null, null);
   insertAsset.run(3, '/tmp/c.wav', 'c.wav', 'audio', 'audio/wav', 4096, 0, 0, 0, 12, 1, 44100, 2);
 
+  // dimension_key 必须与所挂单元的素材类型同 scope（ADR 0008）：视频/图片/音频各一组。
   const tags = [
-    ['夜晚', '光线'],
-    ['孤独', '情绪'],
-    ['人物', '内容'],
-    ['森林', '内容'],
-    ['文字', '内容'],
-    ['背景音乐', '用途'],
+    ['夜晚', '光线', 'video.lighting'],
+    ['孤独', '情绪', 'video.emotion'],
+    ['人物', '内容', 'video.content'],
+    ['森林', '内容', 'video.content'],
+    ['文字', '内容', 'image.content'],
+    ['背景音乐', '用途', 'audio.role'],
   ];
-  const insertTag = db.prepare('INSERT INTO tags(id, name, category) VALUES (?,?,?)');
-  tags.forEach(([name, category], index) => insertTag.run(index + 1, name, category));
+  const insertTag = db.prepare(
+    'INSERT INTO tags(id, name, category, dimension_key) VALUES (?,?,?,?)',
+  );
+  tags.forEach(([name, category, dimension], index) =>
+    insertTag.run(index + 1, name, category, dimension),
+  );
 
   const unitTag = db.prepare(
     'INSERT INTO unit_tags(unit_id, tag_id, source, status) VALUES (?,?,?,?)',

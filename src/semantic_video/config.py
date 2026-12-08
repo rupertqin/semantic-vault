@@ -489,38 +489,318 @@ MOOD_LABELS: tuple[str, ...] = (
 )
 SHOT_SCALE_LABELS: tuple[str, ...] = ("特写", "近景", "中景", "全景", "空镜")
 
+# ---- 附加语义维度(与上两个维度同一套机制: caption 一次输出, 每个维度一个受限词表) ----
+# 词表是唯一来源: prompt、caption._parse 的校验、db.DEFAULT_TAGS 的类别都从这里取。
+# 维度内重名是允许的(ADR 0008 的 UNIQUE(dimension_key, name)), 但筛选面板与标签统计
+# 按名称聚合, 所以「人物」「车辆」「转场」这类已有名字仍用后缀词区分
+# (人物素材/交通工具/转场素材), 免得面板里出现两行同名标签分不清来源维度。
+CROWD_LABELS: tuple[str, ...] = ("无人", "单人", "双人", "多人", "人群")
+ERA_LABELS: tuple[str, ...] = ("当代", "近代", "古代", "未来", "年代不明")
+USE_LABELS: tuple[str, ...] = ("氛围空镜", "人物素材", "叙事镜头", "转场素材", "细节特写")
+OBJECT_LABELS: tuple[str, ...] = (
+    "无物件", "交通工具", "家具", "食物", "电子设备", "武器", "自然物", "其他物件",
+)
 
-def build_caption_prompt() -> str:
-    """内置引导语: 字段与词表都由上面的常量生成, 改词表只改这一处。"""
+
+# 规则映射两个维度的中文显示名只在这里定义一次: VISUAL_DIMENSIONS、db 预置标签、
+# ruletags 都引用它们; 改名漏一处会让 dimension_key() 静默落到 {media}.other
+# (ADR 0008 禁止静默归类)。
+EDIT_USE_CATEGORY: str = "规则用途"
+SOUNDSCAPE_CATEGORY: str = "声音类型"
+
+
+# ---- 标签维度命名空间(ADR 0008) ----
+#
+# 中文维度名(tags.category)只是显示名, 真正区分维度的是 ``dimension_key``,
+# 格式 ``{media_scope}.{dimension}``。同一中文名可以落在不同 scope 上:
+#   「用途」在视频是 visual_use, 在音频是 role —— 两者词表完全不同, 不能共用一个维度。
+# media_scope(video/audio/image) 不单独存字段, 由 key 前缀推导, 避免冗余不一致。
+VISUAL_DIMENSIONS: dict[str, str] = {
+    "字幕": "subtitle",
+    "景别": "shot_scale",
+    "内容": "content",
+    "光线": "lighting",
+    "色调": "color_tone",
+    "运镜": "camera_move",
+    "动态": "motion",
+    "情绪": "emotion",
+    "人群": "crowd",
+    "时代": "era",
+    "用途": "visual_use",
+    "物件": "object",
+    "文字量": "text_density",
+    "镜头": "transition",
+    "事件": "event",
+    # 规则字段映射(ADR 0009): 与 VLM 词表分开, 便于分别评估
+    EDIT_USE_CATEGORY: "edit_use",
+    SOUNDSCAPE_CATEGORY: "soundscape",
+}
+
+AUDIO_DIMENSIONS: dict[str, str] = {
+    "用途": "role",
+    "来源": "source",
+    "事件": "event",
+    "乐器": "instrument",
+    "风格": "style",
+    "质感": "texture",
+    "节奏": "rhythm",
+    "结构": "structure",
+    "情绪": "emotion",
+    "人声特征": "voice",
+}
+
+# 图片资产不产出的视觉维度: 运镜/动态/转场/广告事件只对视频有意义。
+# 规则映射的两个维度(edit_use/soundscape)来自视频单元的 audio/suggested_use,
+# 图片没有音轨与剪辑建议, 同样排除。
+IMAGE_DIMENSION_EXCLUDES: frozenset[str] = frozenset(
+    {"camera_move", "motion", "transition", "event", "edit_use", "soundscape"}
+)
+
+MEDIA_SCOPES: tuple[str, ...] = ("video", "audio", "image")
+
+
+def dimension_key(category: str, media: str = "video") -> str:
+    """中文维度名 + 素材类型 -> 稳定维度键。
+
+    未知类别不静默归入某个具体维度, 一律落到 ``{media}.other``,
+    迁移/审计脚本会把这些列出来(ADR 0008 要求不允许静默归类)。
+    """
+    name = (category or "").strip()
+    scope = media if media in MEDIA_SCOPES else "video"
+    table = AUDIO_DIMENSIONS if scope == "audio" else VISUAL_DIMENSIONS
+    return f"{scope}.{table.get(name, 'other')}"
+
+
+def dimension_label(key: str) -> str:
+    """维度键 -> 中文显示名(反向查, 未知键原样返回)。"""
+    for table in (VISUAL_DIMENSIONS, AUDIO_DIMENSIONS):
+        for name, dim in table.items():
+            if key.endswith(f".{dim}"):
+                return name
+    return key
+
+
+# dimension_key -> 中文显示名: 前端与导出统一从这里取, 不再各写一份。
+DIMENSION_LABELS: dict[str, str] = {
+    f"{scope}.{dim}": name
+    for scope in MEDIA_SCOPES
+    for table in (VISUAL_DIMENSIONS, AUDIO_DIMENSIONS)
+    for name, dim in table.items()
+    if not (scope == "image" and dim in IMAGE_DIMENSION_EXCLUDES)
+    if not (scope == "video" and table is AUDIO_DIMENSIONS)
+    if not (scope == "audio" and table is VISUAL_DIMENSIONS)
+}
+
+
+# ---- 情绪双轴(ADR 0009) ----
+#
+# 离散情绪标签(retain)负责精确检索, 效价/唤醒负责连续匹配; 两者并存, 不互相替代。
+# 这里先用三档(而不是 1~5 的连续值): 3B 4bit 在模糊画面上给连续分会退化成单一格,
+# 档位少反而更容易看出模型到底能不能分辨。数值映射是给检索/排序用的, 不代表模型概率。
+VALENCE_LABELS: tuple[str, ...] = ("负面", "中性", "正面")
+AROUSAL_LABELS: tuple[str, ...] = ("低", "中", "高")
+VALENCE_VALUES: dict[str, float] = {"负面": -1.0, "中性": 0.0, "正面": 1.0}
+AROUSAL_VALUES: dict[str, float] = {"低": 0.0, "中": 1.0, "高": 2.0}
+
+# ---- 规则字段映射的标签词表(ADR 0009) ----
+#
+# ``units.suggested_use``(规则推导的剪辑建议)与 ``units.audio``(音频用途分类)原来只是
+# units 表上的字符串, 筛选面板/标签页看不到它们。这里把它们映射成**独立维度**的标签:
+#   video.edit_use    ← suggested_use(不并入 video.visual_use: 那个词表来自 VLM)
+#   video.soundscape  ← units.audio(只描述"有没有声音/什么声音", 不是完整音频语义)
+# 词表封闭: 规则兜底到「其他建议」, 不随素材自由增长(否则又会碎片化)。
+# 注意别与 video.visual_use 的词重名: 「氛围空镜」已经是 VLM 的用途标签, 规则侧
+# 用「配乐空镜」(suggested_use 的「氛围空镜(配乐)」)描述得更准, 也少一处同名歧义。
+EDIT_USE_LABELS: tuple[str, ...] = (
+    "一般素材", "空镜素材", "配乐空镜", "带字幕镜头", "静音片段", "标题卡",
+    "快切转场", "其他建议",
+)
+SOUNDSCAPE_LABELS: tuple[str, ...] = (
+    "有配乐", "混合声", "有人声", "音效", "环境声", "静音", "无音轨",
+)
+
+# caption 输出的字段全集(顺序即 prompt 行序, 也是解析器的 key 顺序)。
+# 改字段只改这里: prompt、解析器、dump、漂移测试都从它派生。
+DESCRIPTION_FIELDS: tuple[str, ...] = ("场景", "人物", "动作", "叙事")
+CAPTION_FIELDS: tuple[str, ...] = (
+    *DESCRIPTION_FIELDS,
+    "情绪", "效价", "唤醒",
+    "景别", "内容", "人群", "时代", "用途", "物件",
+)
+
+# A/B 实验的三个引导语变体(ADR 0009 / docs/reports/caption-ab)。
+CAPTION_PROMPT_VARIANTS: tuple[str, ...] = ("base", "no_examples", "balanced")
+
+# 表头里的中文字数(10~20 够用; 超出范围直接写阿拉伯数字, 不猜)
+_CN_NUMERALS: dict[int, str] = {
+    10: "十", 11: "十一", 12: "十二", 13: "十三", 14: "十四", 15: "十五",
+    16: "十六", 17: "十七", 18: "十八", 19: "十九", 20: "二十",
+}
+
+# 基线示例: 与历史 11 字段完全一致, 只补了效价/唤醒两行(语义与「孤独」自洽)。
+_EXAMPLE_LINES_BASE: tuple[str, ...] = (
+    "场景：夜晚的城市街道",
+    "人物：一个穿白衬衫的人",
+    "动作：站在街边等待",
+    "叙事：孤独寂静的夜晚",
+    "情绪：孤独",
+    "效价：负面",
+    "唤醒：低",
+    "景别：中景",
+    "内容：人物",
+    "人群：单人",
+    "时代：当代",
+    "用途：叙事镜头",
+    "物件：无物件",
+)
+
+# 均衡示例: 每个字段的取值都换掉基线里那几个高频词(孤独/中景/人物/单人/叙事镜头…),
+# 场景描述彼此不相关(避免同一幅画面被整体照抄), 并显式说明示例只示范格式。
+# 封闭词表字段无法取到词表外的值, 只能选低频词, 因此还要配合下面这句反照抄提示。
+_EXAMPLE_LINES_BALANCED: tuple[str, ...] = (
+    "场景：清晨的旧货市场角落",
+    "人物：两个抬着木箱的工人",
+    "动作：把箱子放上货车",
+    "叙事：忙乱而嘈杂的开场",
+    "情绪：冷峻",
+    # 双轴**故意取低频端(正面/高)**: 若示例写「中性/中」, 模型会照着抄中间档 ——
+    # 实测那一版 balanced 让 90% 的效价变成中性、100% 的唤醒变成中(比 base 更集中),
+    # 等于把两个轴废掉。写对立端才能看出模型是否真的在判断画面。
+    "效价：正面",
+    "唤醒：高",
+    "景别：全景",
+    "内容：建筑",
+    "人群：双人",
+    "时代：近代",
+    "用途：细节特写",
+    "物件：家具",
+)
+
+_ANTI_COPY = (
+    "以上示例只示范输出格式，例子描述的不是这张图，"
+    "请按画面实际情况判断，不要沿用示例里的词。"
+)
+
+
+def caption_requirements_block() -> str:
+    """字段要求段(含完整词表)。示例段与它分开, 便于实验只替换示例。"""
     moods = "/".join(MOOD_LABELS)
     shots = "/".join(SHOT_SCALE_LABELS)
+    crowds = "/".join(CROWD_LABELS)
+    eras = "/".join(ERA_LABELS)
+    uses = "/".join(USE_LABELS)
+    objects = "/".join(OBJECT_LABELS)
+    valences = "/".join(VALENCE_LABELS)
+    arousals = "/".join(AROUSAL_LABELS)
     return (
-        "请用中文分析这张图片，严格按以下七个字段各一行输出，每行不超过18字，不要多余解释："
+        "字段要求："
         "场景（地点/环境）；人物（有哪些人及特征，无则写无）；动作（正在发生什么）；"
         "叙事（这一幕在表达什么/氛围）；"
         f"情绪（从{moods}中选1-2个）；"
+        f"效价（从{valences}中选一个，指画面给人的情绪正负）；"
+        f"唤醒（从{arousals}中选一个，指画面的情绪强度/紧张程度）；"
+        # 3B 4bit 在这两个抽象维度上强烈偏向中间档(实测 90%+ 都是中性/中),
+        # 必须显式要求它先看画面对比, 否则两列等于常数。
+        "（效价/唤醒必须先对照画面再判断，只有画面确实平淡无起伏时才选中性/中，"
+        "不要默认取中间档）；"
         f"景别（从{shots}中选一个）；"
-        "内容（只从 人物/动物/建筑/风景/车辆/物品/文字 中选一个）。"
+        "内容（只从 人物/动物/建筑/风景/车辆/物品/文字 中选一个）；"
+        f"人群（从{crowds}中选一个）；"
+        f"时代（从{eras}中选一个）；"
+        f"用途（从{uses}中选一个）；"
+        f"物件（从{objects}中选一个）。"
     )
+
+
+def caption_example_block(variant: str = "base") -> str:
+    """仅示例行(不含字段要求), 供 A/B 实验与漂移测试断言用。"""
+    if variant == "no_examples":
+        return ""
+    lines = _EXAMPLE_LINES_BALANCED if variant == "balanced" else _EXAMPLE_LINES_BASE
+    block = "\n".join(lines)
+    if variant == "balanced":
+        block = f"{block}\n{_ANTI_COPY}"
+    return block
+
+
+def caption_example_values(variant: str = "base") -> dict[str, str]:
+    """示例段的 ``{字段: 取值}``。
+
+    测试用它断言「示例取值都在词表内 / 不与基线重复」; A/B 实验用它算
+    「示例词复用率」(输出里照抄了多少示例值)。``no_examples`` 返回空字典。
+    """
+    values: dict[str, str] = {}
+    for line in caption_example_block(variant).splitlines():
+        key, sep, value = line.partition("：")
+        if sep and key in CAPTION_FIELDS:
+            values[key] = value.strip()
+    return values
+
+
+def build_caption_prompt_variant(variant: str = "base") -> str:
+    """按变体构建引导语: base(基线) / no_examples(去示例) / balanced(均衡示例)。
+
+    三个变体的**字段集合与顺序完全一致**, 只有示例不同 —— 否则 A/B 比较的就不是
+    示例本身, 而是"字段多了/少了"。
+    """
+    name = variant if variant in CAPTION_PROMPT_VARIANTS else "base"
+    count = len(CAPTION_FIELDS)
+    header = (
+        f"请用中文分析这张图片，严格按以下{_CN_NUMERALS.get(count, str(count))}个字段各一行输出，"
+        "每行格式为「字段名：内容」，每行不超过18字，不要多余解释。"
+    )
+    example = caption_example_block(name)
+    if example:
+        header += "\n示例：\n" + example
+    return header + "\n" + caption_requirements_block()
+
+
+def build_caption_prompt(variant: str = "base") -> str:
+    """生产用引导语: 字段与词表都由上面的常量生成, 改词表只改这一处。
+
+    ``variant`` 来自 ``CaptionConfig.prompt_variant``(生产取 balanced 时传 "balanced")。
+
+    **必须给逐行示例**。实测(3B 4bit): 只列字段清单时模型经常「只输出值、不加字段名」，
+    或把多个字段挤成一行（解析器按行匹配字段名，一行只剩第一个字段）。带示例后
+    每行都带字段名、每行一个字段。逐行示例不能删: A/B 实测去掉后 13 行齐全率
+    100%→74%(模型真的漏写字段, 且不是 max_tokens 不够)。示例值会被照抄,
+    balanced 变体用低频示例把「孤独」照抄率从 29.5% 降到 10%。见 docs/reports/caption-ab。
+    """
+    return build_caption_prompt_variant(variant)
 
 
 @dataclass
 class CaptionConfig:
-    """切片语义: 用 Qwen2.5-VL(mlx-vlm) 一次生成 描述 + 情绪 + 景别 + 内容。
+    """切片语义: 用 Qwen2.5-VL(mlx-vlm) 一次生成 描述 + 情绪双轴 + 景别/内容等维度。
 
     未安装 mlx-vlm 或加载失败时自动跳过, 不影响经典 CV 标签(字幕/光线/色调/运镜/动态)。
+    输出字段全集见 :data:`CAPTION_FIELDS`(13 个), 改字段/词表只改那里的常量。
     """
 
     enabled: bool = True
     model: str = "mlx-community/Qwen2.5-VL-3B-Instruct-4bit"
-    # 空 = 用 build_caption_prompt()(由 MOOD_LABELS/SHOT_SCALE_LABELS 生成)。
+    # 空 = 用 build_caption_prompt()(由 CAPTION_FIELDS/各维度词表生成)。
     # 只有确实要手写实验性引导语时才在这里覆盖; 改词表请改常量, 不要改字符串。
+    # A/B 实验通过 ``dataclasses.replace(cfg.caption, prompt=变体)`` 临时覆盖它。
     prompt: str = ""
-    max_frames: int = 1                 # 每场景抽帧数(取中段)
-    # 生成长度上限(保险丝)。七字段实测约 36 token 后自然 EOS; 320 是给「自定义
-    # prompt / 更长的叙事」留的余量 —— 撞上限会截掉行序靠后的字段, 且以前完全
-    # 静默, 现在 caption 会告警并计入 --dump 的 truncated。
-    max_tokens: int = 320
+    # 生产引导语变体(ADR 0009): base(基线示例) / balanced(低频示例) / no_examples(仅对照)。
+    # 换它等于换生产 prompt —— 情绪标签会变 45~60%, 必须整库重跑 caption, 不能只改配置。
+    prompt_variant: str = "base"
+    # 每场景抽帧数: 1(取中点) 或 3(20%/50%/80%, 见 caption.scene_description)。
+    # 多帧时标签按多数投票合并, 证据落在 unit_tags.support_count/frame_count。
+    max_frames: int = 1
+    # 多帧投票范围: all(所有维度投票) / mood(只有情绪投票, 其余维度取最完整那一帧)。
+    # 实测(120 单元×3 帧): 情绪三帧完全一致仅约 1/3, 景别/内容 84~88% ——
+    # 只有情绪值得付多帧推理, 其余维度多帧几乎不改变结果。
+    vote_scope: str = "mood"
+    # 只有时长 >= 此秒数的单元才做多帧(max_frames > 1 时生效); 0 = 不限制。
+    # 短切/空镜多帧收益低, 用这个阈值把 3 倍推理只花在长镜头上。
+    multi_frame_min_duration: float = 0.0
+    # 生成长度上限(保险丝)。七字段实测约 36 token 后自然 EOS; 十三字段约 +30 token,
+    # 420 是给「自定义 prompt / 更长的叙事」留的余量 —— 撞上限会截掉行序靠后的字段,
+    # 且以前完全静默, 现在 caption 会告警并计入 --dump 的 truncated。
+    # 注意: 不要和 prompt 改动一起调这个值, A/B 实验三版本必须同一预算。
+    max_tokens: int = 420
     # 送模型的图长边(像素)。实测同一帧 768 -> 570 提示 token / 3.8s, 640 -> 441 / 2.8s,
     # 视觉 token 与 prefill 都降下来, 语义质量基本不变, 是少数真正省时间的旋钮。
     image_size: int = 640
@@ -544,6 +824,38 @@ class OcrConfig:
     enabled: bool = True
     langs: tuple[str, ...] = ("zh-Hans", "en-US")
     min_confidence: float = 0.15   # 低于此置信度的行丢弃
+    # 画面文字事实(行数/字幕带/逐帧行框): 分析时每单元 OCR 一次, 生成侧只读
+    video_frames: int = 6          # 每单元取几帧做 OCR(采样帧已是时间等距, 超出按间隔抽稀)
+    # OCR 前缩到长边该像素: 实测 1280 与 4K 原尺寸的行数/文本完全一致, 640 会掉行并乱码
+    video_max_side: int = 1280
+
+
+@dataclass
+class ScreenConfig:
+    """画面判定(广告 / 文字卡 / 文字量 / 贴底字幕带)。
+
+    判定只在分析侧做一次写进 ``units``, 生成侧只读结果。规则与阈值仅此一份:
+    两个仓库各写一套迟早漂移, 同一画面两边给不同结论比不产出更糟。
+
+    改词表或阈值时把 ``version`` +1: 库里旧版本的结果自动视为过期, ``ocr-facts``
+    会重判(有逐帧行框的零 OCR, 毫秒级)。
+
+    默认值与 ``config.yaml`` 保持一致(v2: ``text_card`` 要求 ``text_lines > 0``)——
+    裸 ``Config()`` 打出的版本号若比实际口径旧, 之后带配置跑时会把旧结论当新的跳过。
+    """
+
+    version: int = 2
+    ad_weak_need: int = 2          # 弱词命中几个不同词才判广告(强词 1 个即判)
+    card_min_share: float = 0.5    # 过半帧是居中文字才算文字卡
+    subtitle_zone_top: float = 0.78   # 行中心 y 超过它算贴底
+    subtitle_min_share: float = 0.5   # 命中帧不足这个比例不认字幕
+    subtitle_min_crop: float = 0.02   # 小于这个比例不值得裁(1080p 约 22px)
+    subtitle_max_crop: float = 0.25   # 裁切上限: 再高就切到画面主体
+    text_lines_dense: int = 8      # 文字行数红线(演职员表/整屏字幕)
+    text_score_dense: float = 0.18  # 文字像素占比红线(与行数取或)
+    # ---- 回填(ocr-facts)执行参数, 不影响判定口径 ----
+    backfill_jobs: int = 2         # 默认并发进程数; 命令行 -j 覆盖它
+    backfill_chunk: int = 400      # 每块多少条单元: 大资产拆给多个进程, 长尾不压在最大那部片上
 
 
 @dataclass
@@ -607,6 +919,7 @@ class Config:
     image: ImageConfig = field(default_factory=ImageConfig)
     search: SearchConfig = field(default_factory=SearchConfig)
     ocr: OcrConfig = field(default_factory=OcrConfig)
+    screen: ScreenConfig = field(default_factory=ScreenConfig)
     ads: AdsConfig = field(default_factory=AdsConfig)
     output: OutputConfig = field(default_factory=OutputConfig)
     database: DatabaseConfig = field(default_factory=DatabaseConfig)
@@ -626,7 +939,7 @@ class Config:
         cfg = cls()
         for section_name in (
             "detection", "sampling", "audio", "semantic", "tagging",
-            "subshot", "caption", "image", "search", "ocr", "ads",
+            "subshot", "caption", "image", "search", "ocr", "screen", "ads",
             "output", "database",
         ):
             section = getattr(cfg, section_name)

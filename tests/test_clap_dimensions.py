@@ -257,11 +257,22 @@ def test_audio_class_ignores_content_dimensions():
 
 def test_tag_category_persisted(tmp_path):
     db = Database(str(tmp_path / "cat.db"))
-    categories = {t["name"]: t["category"] for t in db.list_tags()}
-    # 默认词库的每个标签: 落库类别应等于它的维度名
+    rows = db.list_tags()
+    # 默认词库的每个标签: 落库类别应等于它的维度名。
+    # ADR 0008 之后同名标签在视觉维度也有一行(如「人群」= video.crowd), 所以要按
+    # audio.* 维度取, 不能按全局名称取。
+    audio = {
+        (str(t["dimension_key"]), str(t["name"])): t["category"]
+        for t in rows
+        if str(t["dimension_key"]).startswith("audio.")
+    }
+    categories = {str(t["name"]): t["category"] for t in rows if str(t["dimension_key"]).startswith("audio.")}
+    from semantic_video.config import dimension_key
+
     for dim, tags in DEFAULT_CLAP_LABELS.items():
         for name in tags:
             assert categories[name] == dim
+            assert (dimension_key(dim, "audio"), name) in audio
 
     aid = db.upsert_asset(AssetInfo(path="/a/x.m4a", name="x.m4a", kind="audio"))
     ids = db.replace_units(

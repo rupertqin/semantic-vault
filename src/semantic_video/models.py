@@ -140,6 +140,12 @@ class TagHit:
     status: str = "detected"           # detected | uncertain(命中但前两名太近)
     # 标签类别: 空 = 交给 db 归到「其他」。CLAP 分维度打标时写维度名(来源/乐器/情绪…)
     category: str = ""
+    # 显式维度键(ADR 0008)。留空时由 db 按 category + 素材类型推导, 一般不用手写。
+    dimension_key: str = ""
+    # 多帧证据(视觉标签用): 支持帧数 / 实际成功分析帧数。3/3 只代表多帧一致,
+    # 不等于人工确认, 也不是校准后的概率。
+    support_count: Optional[int] = None
+    frame_count: Optional[int] = None
 
 
 def tag_hits(names: list[str], source: str = "auto", **kwargs: Any) -> list[TagHit]:
@@ -160,6 +166,25 @@ class UnitResult:
     description_source: str = ""     # dsp | clap | vlm | user
     description_model: str = ""      # 生成描述用的模型名
     ocr_text: str = ""               # 图中文字(图片/关键帧), 与描述分开存
+    # ---- 情绪双轴(ADR 0009) ----
+    # 离散情绪标签(unit_tags)负责精确检索, 这两个连续值负责「相近情绪」的排序。
+    # 值来自模型对档位的判断(-1/0/1 与 0/1/2), 不是校准后的概率; None = 没判出来。
+    valence: Optional[float] = None
+    arousal: Optional[float] = None
+    emotion_model: str = ""          # 写入这两个值的模型名(追溯批次)
+    emotion_version: str = ""        # 模型库版本(mlx-vlm 版本)
+    # ---- 画面文字事实(分析侧算一次, 生成侧只读) ----
+    # None/空 = 没算过; 0 = 算过且没有文字
+    text_lines: int = 0              # 采样帧里最多的 OCR 行数(演职员表这类满屏文字靠它)
+    ocr_frames: str = ""             # 逐帧 OCR 行框 JSON(见 textfacts.py)
+    # ---- 画面判定(见 screen.py; screen_version 为 0 表示没判过) ----
+    is_ad: bool = False
+    ad_hits: str = ""                # 「娱乐城、百家乐」; 空 = 无命中
+    text_card: bool = False          # 演职员表 / 标题卡
+    text_level: str = ""             # none | sparse | dense; 空 = 没判过
+    has_subtitle: bool = False
+    subtitle_band: float = 0.0       # 贴底字幕要裁掉的比例(has_subtitle 为假时恒为 0)
+    screen_version: int = 0
 
     @property
     def content_tags(self) -> list[str]:

@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sv-web-test-'));
 const dbFile = path.join(dir, 'semantic_video.db');
@@ -11,6 +12,18 @@ process.env.SEMANTIC_VIDEO_OUTPUT = dir;
 
 const { makeTestDb } = await import('./fixtures.mjs');
 makeTestDb(dbFile);
+
+/** 直接读 tags 行（write.ts 的返回只有 tagId，维度键要自己核）。 */
+function tagRow(tagId) {
+  const conn = new DatabaseSync(dbFile, { readOnly: true });
+  try {
+    return conn
+      .prepare('SELECT name, category, dimension_key FROM tags WHERE id = ?')
+      .get(Number(tagId));
+  } finally {
+    conn.close();
+  }
+}
 
 const Q = await import('../src/lib/queries.ts');
 const W = await import('../src/lib/write.ts');
@@ -167,4 +180,30 @@ test('updateUserDescription：写 user 来源、可重复修改并重建索引',
 test('addUserTag：空名字/超长名字被拒绝', () => {
   assert.throws(() => W.addUserTag(1, '   '), /不能为空/);
   assert.throws(() => W.addUserTag(1, 'x'.repeat(40)), /过长/);
+});
+
+test('addUserTag：新标签落在单元所属素材的维度里（不留空 dimension_key）', () => {
+  const probes = [
+    [1, 'video.other'],   // 视频单元
+    [4, 'image.other'],   // 图片单元
+    [5, 'audio.other'],   // 音频单元
+  ];
+  for (const [unitId, expected] of probes) {
+    const { tagId } = W.addUserTag(unitId, `维度测试${unitId}`);
+    const row = tagRow(tagId);
+    assert.equal(row.dimension_key, expected);
+    assert.equal(row.category, '其他');
+  }
+});
+
+test('addUserTag：同名标签按 scope 复用，不会挂到别的维度那一行', () => {
+  // 「孤独」预置在 video.emotion；给音频单元加同名标签必须另建 audio.* 行
+  const video = W.addUserTag(1, '孤独');
+  const videoRow = tagRow(video.tagId);
+  assert.equal(videoRow.dimension_key, 'video.emotion');
+
+  const audio = W.addUserTag(5, '孤独');
+  const audioRow = tagRow(audio.tagId);
+  assert.notEqual(audio.tagId, video.tagId);
+  assert.match(audioRow.dimension_key, /^audio\./);
 });

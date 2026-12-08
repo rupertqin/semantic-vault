@@ -1,10 +1,10 @@
 """内容标签推导(经典 CV 部分): 由视觉特征映射为多维度标签。
 
-经典 CV 负责 5 个维度(每个维度 0~1 个):
+经典 CV 负责 6 个维度(每个维度 0~1 个):
     字幕(有/无) + 光线(明亮/昏暗/夜晚/黄昏) + 色调(暖调/冷调)
-    + 运镜(固定/推/拉/摇移/手持) + 动态(打斗/运动/静止)
+    + 运镜(固定/推/拉/摇移/手持) + 动态(打斗/运动/静止) + 文字量(无字/少量字/满屏文字)
 
-语义维度(景别/内容/情绪)由 Qwen2.5-VL 在 caption.py 中生成。
+语义维度(景别/内容/情绪/人群/时代/用途/物件)由 Qwen2.5-VL 在 caption.py 中生成。
 """
 from __future__ import annotations
 
@@ -12,6 +12,9 @@ from typing import Optional
 
 from .config import TagConfig
 from .models import UnitFeatures
+
+# 「画面文字量」: 直接沿用 screen.py 的三档判定(text_level), 不在标签层再算一遍阈值。
+TEXT_LEVEL_TAGS = {"none": "无字", "sparse": "少量字", "dense": "满屏文字"}
 
 
 def _lighting(feat: UnitFeatures, tcfg: TagConfig) -> Optional[str]:
@@ -91,13 +94,36 @@ def derive_image_tags(feat: UnitFeatures, tcfg: TagConfig) -> list[str]:
     return tags
 
 
-def derive_tags(feat: UnitFeatures, tcfg: TagConfig) -> list[str]:
-    """每个场景派生经典 CV 标签(字幕 + 光线 + 色调 + 运镜 + 动态)。"""
+def _text_volume(text_level: str) -> Optional[str]:
+    """画面文字量: 无字 / 少量字 / 满屏文字。
+
+    ``text_level`` 为空表示分析侧没判过(OCR 不可用/关闭)——此时**不产标签**,
+    而不是按 text_score 猜一个(猜错比缺失更难发现)。
+    """
+    return TEXT_LEVEL_TAGS.get(text_level or "")
+
+
+def derive_tags(
+    feat: UnitFeatures,
+    tcfg: TagConfig,
+    *,
+    text_level: str = "",
+    has_subtitle: Optional[bool] = None,
+) -> list[str]:
+    """每个场景派生经典 CV 标签(字幕 + 光线 + 色调 + 运镜 + 动态 + 文字量)。
+
+    ``has_subtitle`` 来自 :mod:`semantic_video.screen` 的逐帧行框判定：有 OCR 事实时
+    以它为准（底部边缘密度 ``lower_text_score`` 会被画面纹理/招牌骗到）；只有老库没判过
+    时才退回纯像素阈值。
+    """
     tags: list[str] = []
 
     # 1) 字幕
-    lower = feat.lower_text_score or 0.0
-    tags.append("有字幕" if lower >= tcfg.subtitle_text else "无字幕")
+    if has_subtitle is None:
+        lower = feat.lower_text_score or 0.0
+        tags.append("有字幕" if lower >= tcfg.subtitle_text else "无字幕")
+    else:
+        tags.append("有字幕" if has_subtitle else "无字幕")
 
     # 2) 光线
     light = _lighting(feat, tcfg)
@@ -116,5 +142,10 @@ def derive_tags(feat: UnitFeatures, tcfg: TagConfig) -> list[str]:
 
     # 5) 动态
     tags.append(_motion_tag(feat, tcfg))
+
+    # 6) 文字量(用 screen.py 的 text_level, 不在标签层重算阈值; 没判过就不产标签)
+    volume = _text_volume(text_level)
+    if volume:
+        tags.append(volume)
 
     return tags

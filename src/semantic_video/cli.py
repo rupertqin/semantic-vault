@@ -26,8 +26,8 @@ log = logging.getLogger("semantic_video")
 _COMMANDS = {
     "analyze", "detect", "list", "units", "scenes", "tags", "export", "extract",
     "delete", "search", "reindex-search", "scan-ads", "events", "label",
-    "thumbs", "gallery", "caption", "retag", "audio-embed",
-    "audio-encode", "catalog", "organize",
+    "thumbs", "gallery", "caption", "caption-ab", "ocr-facts", "retag",
+    "audio-embed", "audio-encode", "catalog", "organize", "tag-audit", "tag-rules",
 }
 # 旧命令名 -> 新命令: 解析层只有 analyze(含库内 ref) 与 retag(库内重算) 两个入口,
 # 这里保留别名并提示一次, 避免旧脚本/肌肉记忆直接失效。
@@ -58,7 +58,10 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("-c", "--config", help="YAML 配置文件路径")
     p.add_argument("-o", "--output", help="输出目录(覆盖 config 中的 output.dir)")
     p.add_argument("--extract", action="store_true", help="analyze 时用 ffmpeg 实际切出片段")
-    p.add_argument("-j", "--jobs", type=int, default=None, help="并发数(预留)")
+    p.add_argument(
+        "-j", "--jobs", type=int, default=None,
+        help="并发数(ocr-facts 用; 不给则取 config 的 screen.backfill_jobs)",
+    )
     p.add_argument("-v", "--verbose", action="store_true", help="输出调试日志")
     p.add_argument("--tag", help="按标签过滤(配合 list / units / export / search)")
     p.add_argument("--kind", choices=_KIND_CHOICES, help="按媒体类型过滤: video/audio/image")
@@ -72,7 +75,10 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--content", help="按内容分类过滤: talking_head/title_card/text_overlay/b_roll")
     p.add_argument("--min-duration", type=float, help="最短时长(秒)")
     p.add_argument("--max-duration", type=float, help="最长时长(秒)")
-    p.add_argument("--limit", type=int, help="search 返回条数上限 / caption 最多处理条数")
+    p.add_argument(
+        "--limit", type=int,
+        help="search 返回条数上限 / caption、ocr-facts 最多处理条数",
+    )
     # 广告事件(Release 2)
     p.add_argument("--exclude-ads", action="store_true", help="排除落在广告事件内的单元")
     p.add_argument("--status", help="events/label: 事件状态 detected/needs_review/confirmed/rejected")
@@ -80,7 +86,10 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--dry-run", action="store_true", help="scan-ads: 只输出候选, 不写库")
     p.add_argument("--no-vlm", action="store_true", help="scan-ads: 跳过 VLM 复核")
     p.add_argument("--max-keyframes", type=int, help="scan-ads: 单资产最多处理的关键帧数")
-    p.add_argument("--force", action="store_true", help="thumbs: 重新生成已有缩略图")
+    p.add_argument(
+        "--force", action="store_true",
+        help="thumbs: 重新生成已有缩略图; ocr-facts: 已判过的单元也重新抽帧重算",
+    )
     # caption 重跑(换 prompt / 词表后重建; 也可只跑候选池里的若干单元)
     p.add_argument(
         "--redo", action="store_true",
@@ -95,6 +104,39 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument(
         "--dump", metavar="FILE",
         help="caption: 逐条把原始输出写成 jsonl(核对 prompt/截断, 便于人工抽查)",
+    )
+    p.add_argument(
+        "--frames", type=int, metavar="N",
+        help="caption: 每单元抽帧数(1=中点单帧, 3=20%%/50%%/80%% 三帧多数投票)",
+    )
+    p.add_argument(
+        "--no-write", action="store_true",
+        help="caption/caption-ab: 只读库、不写标注(实验阶段用, 结果只能经 --dump 拿到)",
+    )
+    # A/B 实验(caption-ab): 抽样种子/变体/盲评打分
+    p.add_argument(
+        "--seed", type=int, default=0,
+        help="caption-ab: 抽样种子(默认 0, 同一种子抽到的永远是同一批)",
+    )
+    p.add_argument(
+        "--variants",
+        help="caption-ab: 逗号分隔的提示词变体, 默认 base,no_examples,balanced",
+    )
+    p.add_argument(
+        "--score", metavar="CSV",
+        help="caption-ab: 人工打分 CSV -> score-report.md(需同时给 --key)",
+    )
+    p.add_argument(
+        "--from-raw", metavar="JSONL",
+        help="caption-ab: 用当前解析器重算已有 raw.jsonl 的指标(不跑模型、不读库)",
+    )
+    p.add_argument(
+        "--key", metavar="CSV",
+        help="caption-ab: 盲评映射表(只有汇总脚本读它, 打分的人不该看到)",
+    )
+    p.add_argument(
+        "--commit", action="store_true",
+        help="tag-rules: 真正写库(默认只打印将要写入的计划)",
     )
     p.add_argument("-y", "--yes", action="store_true", help="delete: 跳过确认直接删除")
     p.add_argument("--no-caption", action="store_true", help="analyze: 跳过语义描述(快几十倍)")
@@ -159,7 +201,8 @@ def build_parser() -> argparse.ArgumentParser:
         help=(
             "analyze(默认)/detect/list/units/scenes/retag/audio-embed/"
             "audio-encode/catalog/organize/tags/export/extract/delete/search/"
-            "reindex-search/scan-ads/events/label/thumbs/gallery/caption"
+            "reindex-search/scan-ads/events/label/thumbs/gallery/caption/"
+            "caption-ab/ocr-facts/tag-audit/tag-rules"
         ),
     )
     p.add_argument(
@@ -215,11 +258,15 @@ def main(argv: Optional[list[str]] = None) -> int:
         "thumbs": _cmd_thumbs,
         "gallery": _cmd_gallery,
         "caption": _cmd_caption,
+        "caption-ab": _cmd_caption_ab,
+        "ocr-facts": _cmd_ocr_facts,
         "retag": _cmd_retag,
         "audio-embed": _cmd_audio_embed,
         "audio-encode": _cmd_audio_encode,
         "catalog": _cmd_catalog,
         "organize": _cmd_organize,
+        "tag-audit": _cmd_tag_audit,
+        "tag-rules": _cmd_tag_rules,
     }[command]
     return handler(args, cfg)
 
@@ -732,6 +779,12 @@ def _caption_ids(args: argparse.Namespace) -> list[int]:
     return list(dict.fromkeys(ids))
 
 
+def _short_name(name: str, limit: int = 30) -> str:
+    """日志里的资产名: 只留 basename 并截断, 免得一行被 80 字符的文件名撑爆。"""
+    base = os.path.basename(name or "")
+    return base if len(base) <= limit else base[: limit - 1] + "…"
+
+
 def _cmd_caption(args: argparse.Namespace, cfg: Config) -> int:
     """给缺描述的单元增量补语义(可中断续跑: 每条写完就入库)。
 
@@ -739,12 +792,27 @@ def _cmd_caption(args: argparse.Namespace, cfg: Config) -> int:
 
     ``--redo`` 重跑已有机器描述(换 prompt/词表后重建), 用 ``replace_tags_by_source``
     整体替换 ``vlm`` 标签 —— 只 add 不删会让新旧两套情绪标签并存, 分布反而更糟。
+    ``--frames 3`` 让同一单元取 20%/50%/80% 三帧多数投票(证据落 unit_tags)。
+    ``--no-write`` 只读库(不迁移、不写回), 实验阶段用: 结果只能通过 ``--dump`` 拿到。
     """
     import cv2
 
     from . import caption as captionmod
     from .pipeline import _fmt_duration, _vlm_hits
     from .models import MediaUnit
+
+    if args.frames:
+        want = max(1, int(args.frames))
+        cfg.caption.max_frames = want
+        log.info(
+            "抽帧数 = %d (%s)", want,
+            "20%%/50%%/80%% 三帧多数投票" if want > 1 else "取中点单帧",
+        )
+    no_write = bool(args.no_write)
+    db_file = dbmod.db_path(cfg)
+    if not os.path.exists(db_file):
+        print(f"库文件不存在: {db_file}", file=sys.stderr)
+        return 1
 
     if args.ids_file and not os.path.exists(args.ids_file):
         print(f"读不到 --ids-file: {args.ids_file}", file=sys.stderr)
@@ -754,44 +822,64 @@ def _cmd_caption(args: argparse.Namespace, cfg: Config) -> int:
         print(f"--ids-file 没解析出任何单元 id: {args.ids_file}", file=sys.stderr)
         return 1
 
+    # 候选池用只读连接取: --no-write 时连 schema 迁移都不做, 全程不碰生产库。
+    asset_id = None
+    if args.inputs:
+        asset_id = dbmod.readonly_resolve_asset(db_file, args.inputs[0])
+        if asset_id is None:
+            print(f"未找到资产: {args.inputs[0]}", file=sys.stderr)
+            return 1
+    rows = dbmod.readonly_caption_pool(
+        db_file, redo=bool(args.redo), ids=ids or None,
+        asset_id=asset_id, limit=args.limit or 0,
+    )
+    rows = [r for r in rows if r.get("asset_kind") != KIND_AUDIO]
+    if args.sample and args.sample < len(rows):
+        # 固定种子: 同一份候选池抽到的永远是同一批, 便于前后对比 prompt 改动
+        picked = random.Random(0).sample(rows, int(args.sample))
+        rows = sorted(picked, key=lambda r: (r["asset_id"], r["idx"]))
+    if not rows:
+        print("没有需要重跑描述的单元" if args.redo else "没有需要补描述的单元")
+        return 0
+
     dump_fh = None
     if args.dump:
         dump_dir = os.path.dirname(os.path.abspath(args.dump))
         os.makedirs(dump_dir, exist_ok=True)
         dump_fh = open(args.dump, "w", encoding="utf-8")
 
-    with dbmod.Database(dbmod.db_path(cfg)) as db:
-        asset_id = None
-        if args.inputs:
-            asset_id = db.resolve_asset(args.inputs[0])
-            if asset_id is None:
-                print(f"未找到资产: {args.inputs[0]}", file=sys.stderr)
-                if dump_fh:
-                    dump_fh.close()
-                return 1
-        rows = db.units_for_caption(
-            asset_id, redo=bool(args.redo), ids=ids or None, limit=args.limit or 0
-        )
-        rows = [r for r in rows if r.get("asset_kind") != KIND_AUDIO]
-        if args.sample and args.sample < len(rows):
-            # 固定种子: 同一份候选池抽到的永远是同一批, 便于前后对比 prompt 改动
-            picked = random.Random(0).sample(rows, int(args.sample))
-            rows = sorted(picked, key=lambda r: (r["asset_id"], r["idx"]))
-        if not rows:
-            print("没有需要重跑描述的单元" if args.redo else "没有需要补描述的单元")
-            if dump_fh:
-                dump_fh.close()
-            return 0
-        log.info(
-            "%s: %d 个单元 (prompt=%s, max_tokens=%d)",
-            "重跑描述" if args.redo else "待补描述", len(rows),
-            "内置" if not cfg.caption.prompt else "配置覆盖", cfg.caption.max_tokens,
-        )
+    # 按资产分组: 日志要能回答"这批跑的是什么影片", 而不是只给一个单元数
+    asset_units: dict[int, int] = {}       # asset_id -> 本例要跑的单元数
+    asset_name: dict[int, str] = {}
+    for r in rows:
+        aid = int(r["asset_id"])
+        asset_units[aid] = asset_units.get(aid, 0) + 1
+        asset_name.setdefault(aid, str(r.get("asset_name") or ""))
+    asset_order = list(asset_units)        # rows 按 asset_id 排序, dict 保持首次出现顺序
+    asset_pos = {aid: i + 1 for i, aid in enumerate(asset_order)}
+    # 每个资产在本批里的起始序号(1 基): 进度行用它算"本片跑到第几个单元"
+    asset_start: dict[int, int] = {}
+    for i, r in enumerate(rows, 1):
+        asset_start.setdefault(int(r["asset_id"]), i)
+    preview = " → ".join(_short_name(asset_name[a]) for a in asset_order[:3])
+    if len(asset_order) > 3:
+        preview += f" … 共 {len(asset_order)} 个资产"
+    log.info(
+        "%s: %d 个单元 / %d 个资产 (prompt=%s, max_tokens=%d, frames=%d%s)",
+        "重跑描述" if args.redo else "待补描述", len(rows), len(asset_order),
+        "内置" if not cfg.caption.prompt else "配置覆盖", cfg.caption.max_tokens,
+        cfg.caption.max_frames,
+        ", 不写库" if no_write else "",
+    )
+    log.info("资产顺序: %s", preview)
+    if no_write:
+        log.info("--no-write: 只读库 + 不写标注, 结果仅经 --dump 输出")
+
+    db = None if no_write else dbmod.Database(db_file)
+    try:
         model_pack = captionmod.load_model(cfg.caption)
         if model_pack is None:
             print("语义模型不可用, 先用 analyze 确认 mlx-vlm 可加载", file=sys.stderr)
-            if dump_fh is not None:
-                dump_fh.close()
             return 1
 
         started = time.time()
@@ -811,6 +899,12 @@ def _cmd_caption(args: argparse.Namespace, cfg: Config) -> int:
                                 cap.release()
                             cap = cv2.VideoCapture(row["asset_path"])
                             current = int(row["asset_id"])
+                            aid = int(row["asset_id"])
+                            log.info(
+                                "开始资产 %d/%d: %s (%d 个单元)",
+                                asset_pos.get(aid, 0), len(asset_order),
+                                asset_name.get(aid, ""), asset_units.get(aid, 0),
+                            )
                             if not cap.isOpened():
                                 log.error("打不开视频(本视频的单元全部跳过): %s", row["asset_path"])
                         if cap is None or not cap.isOpened():
@@ -840,8 +934,10 @@ def _cmd_caption(args: argparse.Namespace, cfg: Config) -> int:
                             # --redo 时旧值若是同一类脏数据(复读/刷屏), 必须清掉:
                             # 留着会让该单元永远进不了增量补描述的范围。
                             old_desc = row.get("description") or ""
-                            if captionmod._is_degenerate(old_desc) and db.clear_unit_description(
-                                int(row["id"])
+                            if (
+                                db is not None
+                                and captionmod._is_degenerate(old_desc)
+                                and db.clear_unit_description(int(row["id"]))
                             ):
                                 db.replace_tags_by_source(int(row["id"]), "vlm", [])
                                 log.warning(
@@ -851,18 +947,25 @@ def _cmd_caption(args: argparse.Namespace, cfg: Config) -> int:
                         else:
                             skipped += 1
                     else:
-                        db.update_unit_description(
-                            int(row["id"]), res.description,
-                            source="vlm", model=cfg.caption.model,
-                        )
-                        # 整体替换 vlm 标签: 只 add 会让旧词表(孤独/紧张/神秘)残留,
-                        # 新旧并存会让分布更集中, 等于白跑。
-                        db.replace_tags_by_source(
-                            int(row["id"]), "vlm", _vlm_hits(res, cfg),
-                            model_name=cfg.caption.model,
-                            model_version=captionmod.model_version(),
-                            sync=True,
-                        )
+                        if db is not None:
+                            db.update_unit_description(
+                                int(row["id"]), res.description,
+                                source="vlm", model=cfg.caption.model,
+                            )
+                            # 双轴坐标与描述同一批写入; None 不清旧值(见 db 层注释)
+                            db.update_unit_emotion(
+                                int(row["id"]), res.valence, res.arousal,
+                                model=cfg.caption.model,
+                                version=captionmod.model_version(),
+                            )
+                            # 整体替换 vlm 标签: 只 add 会让旧词表(孤独/紧张/神秘)残留,
+                            # 新旧并存会让分布更集中, 等于白跑。
+                            db.replace_tags_by_source(
+                                int(row["id"]), "vlm", _vlm_hits(res, cfg),
+                                model_name=cfg.caption.model,
+                                model_version=captionmod.model_version(),
+                                sync=True,
+                            )
                         done += 1
                     if dump_fh is not None:
                         dump_fh.write(json.dumps({
@@ -874,24 +977,36 @@ def _cmd_caption(args: argparse.Namespace, cfg: Config) -> int:
                             "end": row["end_time"],
                             "model": cfg.caption.model,
                             "image_size": cfg.caption.image_size,
+                            "frames": cfg.caption.max_frames,
                             "truncated": res.truncated,
                             "raw": res.raw,
-                            "parsed": {
-                                "description": res.description,
-                                "mood": res.mood,
-                                "shot_scale": res.shot_scale,
-                                "content": res.content,
+                            "parsed": res.to_dict(),
+                            # 情绪双轴 + 多帧证据: 盲评/汇总脚本直接读这几项
+                            "emotion": {
+                                "valence": res.valence,
+                                "arousal": res.arousal,
+                                "frame_count": res.frame_count,
+                                "support": res.support,
                             },
                         }, ensure_ascii=False) + "\n")
                         dump_fh.flush()
                 if n % 10 == 0 or n == len(rows):
-                    db.commit()
+                    if db is not None:
+                        db.commit()
                     elapsed = time.time() - started
                     eta = elapsed / n * (len(rows) - n)
+                    aid = int(row["asset_id"])
+                    # 只有一个资产时不再重复报一遍同样的数字
+                    ctx = ""
+                    if len(asset_order) > 1:
+                        ctx = (
+                            f" · {_short_name(asset_name.get(aid, ''))} "
+                            f"{n - asset_start.get(aid, 1) + 1}/{asset_units.get(aid, 0)}"
+                        )
                     log.info(
-                        "%s %d/%d (%.0f%%) 已用 %s, 预计还需 %s%s",
+                        "%s %d/%d (%.0f%%)%s · 已用 %s, 预计还需 %s%s",
                         "重跑描述" if args.redo else "补描述",
-                        n, len(rows), 100.0 * n / len(rows),
+                        n, len(rows), 100.0 * n / len(rows), ctx,
                         _fmt_duration(elapsed), _fmt_duration(eta),
                         "".join([
                             f", 截断未入库 {dropped}" if dropped else "",
@@ -903,14 +1018,124 @@ def _cmd_caption(args: argparse.Namespace, cfg: Config) -> int:
         finally:
             if cap is not None:
                 cap.release()
-            db.commit()
+            if db is not None:
+                db.commit()
             if dump_fh is not None:
                 dump_fh.close()
+        print(
+            f"{'重跑' if args.redo else '补'}描述完成: 更新 {done} 个, "
+            f"跳过 {skipped} 个, 失败 {failed} 个, "
+            f"截断 {truncated} 个(重试后仍未入库 {dropped} 个, 下次增量会再补)"
+            f"{'' if not no_write else '; --no-write 未写库'}"
+        )
+        return 0
+    finally:
+        if db is not None:
+            db.close()
+
+
+def _cmd_caption_ab(args: argparse.Namespace, cfg: Config) -> int:
+    """caption 提示词 A/B 实验(只读库; 产物写 ``--out`` 目录)。"""
+    from . import caption_ab
+
+    out_dir = args.out or os.path.join("docs", "reports", "caption-ab")
+    if args.from_raw:
+        try:
+            result = caption_ab.resummarize(args.from_raw, out_dir=out_dir, seed=args.seed)
+        except (OSError, RuntimeError) as exc:
+            print(f"重算失败: {exc}", file=sys.stderr)
+            return 1
+        print(
+            f"已按当前解析器重算: {result['records']} 条记录, "
+            f"配对 {result['paired_units']} 个单元(未重跑推理)"
+        )
+        print(f"  报告: {result['summary']}")
+        print(f"  盲评: {result['blind_review']}")
+        return 0
+
+    if args.score:
+        if not args.key:
+            print("--score 需要同时给 --key(盲评映射表, blind-key.csv)", file=sys.stderr)
+            return 1
+        path = caption_ab.score_report(args.score, args.key, out_dir=out_dir)
+        print(f"打分汇总已写出: {path}")
+        return 0
+
+    variants = tuple(v.strip() for v in (args.variants or "").split(",") if v.strip())
+    try:
+        result = caption_ab.run(
+            cfg,
+            limit=args.limit or 200,
+            seed=args.seed,
+            variants=variants or None,
+            out_dir=out_dir,
+        )
+    except (RuntimeError, ValueError) as exc:
+        print(f"A/B 实验失败: {exc}", file=sys.stderr)
+        return 1
     print(
-        f"{'重跑' if args.redo else '补'}描述完成: 更新 {done} 个, "
-        f"跳过 {skipped} 个, 失败 {failed} 个, "
-        f"截断 {truncated} 个(重试后仍未入库 {dropped} 个, 下次增量会再补)"
+        f"A/B 完成: {result['records']} 次推理, 配对单元 {result['paired_units']}"
     )
+    print(f"  报告: {result['summary']}")
+    print(f"  盲评: {result['blind_review']}")
+    print(f"  映射: {result['blind_key']}(打分的人不要看)")
+    return 0
+
+
+def _cmd_tag_audit(args: argparse.Namespace, cfg: Config) -> int:
+    """规则字段审计(只读): suggested_use / units.audio 的分布与交集。"""
+    from . import ruletags
+
+    path = dbmod.db_path(cfg)
+    if not os.path.exists(path):
+        print(f"库文件不存在: {path}", file=sys.stderr)
+        return 1
+    conn = dbmod.open_readonly(path)
+    try:
+        report = ruletags.audit(conn)
+    finally:
+        conn.close()
+    text = ruletags.format_audit(report)
+    print(text)
+    out = args.out or os.path.join("docs", "reports", "tag-audit.md")
+    os.makedirs(os.path.dirname(os.path.abspath(out)), exist_ok=True)
+    with open(out, "w", encoding="utf-8") as fh:
+        fh.write(text + "\n")
+    log.info("审计报告已写出: %s", out)
+    return 0
+
+
+def _cmd_tag_rules(args: argparse.Namespace, cfg: Config) -> int:
+    """把 suggested_use / units.audio 映射成独立维度的规则标签(默认只出计划)。
+
+    先审计后映射: 审计的数字(尤其空镜交集)决定 ``SUGGESTED_USE_MERGE`` 该不该有内容,
+    所以每次运行都先把审计打出来; 不加 ``--commit`` 时全程只读。
+    """
+    from . import ruletags
+
+    path = dbmod.db_path(cfg)
+    if not os.path.exists(path):
+        print(f"库文件不存在: {path}", file=sys.stderr)
+        return 1
+    conn = dbmod.open_readonly(path)
+    try:
+        report = ruletags.audit(conn)
+        plan = ruletags.plan(conn)
+    finally:
+        conn.close()
+
+    print(ruletags.format_audit(report))
+    print(f"\n计划: {plan['units']} 个视频单元")
+    for key, count in sorted(plan["counts"].items(), key=lambda kv: -kv[1]):
+        print(f"  {key}: {count}")
+    if not args.commit:
+        print("\n未写库(加 --commit 才写; 写入为幂等整体替换, source='rule')")
+        return 0
+
+    with dbmod.Database(path) as db:
+        result = ruletags.apply(db, commit=True)
+    print(f"\n已写入 {result['written']} 个单元的规则标签"
+          f"({sum(result['counts'].values())} 条), 已重建检索索引")
     return 0
 
 
@@ -1085,6 +1310,34 @@ def _print_role_report(
             f"{rolemod.role_label(v.second):8s} {names}"
         )
     _print_label_distribution(rows, dim_names)
+
+
+def _cmd_ocr_facts(args: argparse.Namespace, cfg: Config) -> int:
+    """给老库补画面文字事实并重判, 断点续跑。
+
+    有逐帧行框(``units.ocr_frames``)的单元只重判(零 OCR、毫秒级), 缺行框的才抽帧
+    OCR; ``screen.version`` 变了会让旧结论自动过期, 同一命令即可全库重判。
+    只写事实/判定列, 不改描述/标签; 生成侧(genVideo)读这些列就不再现场抽帧。
+    ``--force`` 连已有行框也重新抽帧(换了采样帧数/OCR 分辨率时用); ``-j N`` 按资产并行。
+    """
+    from . import backfill as backfillmod
+
+    asset_id = None
+    if args.inputs:
+        with dbmod.Database(dbmod.db_path(cfg)) as db:
+            asset_id = db.resolve_asset(args.inputs[0])
+        if asset_id is None:
+            print(f"未找到资产: {args.inputs[0]}", file=sys.stderr)
+            return 1
+    backfillmod.run(
+        cfg,
+        asset_id=asset_id,
+        limit=args.limit or 0,
+        force=bool(args.force),
+        # 0 = 用 screen.backfill_jobs: 并发是回填自己的参数, 别跟 analyze 的 jobs 混在一个数上
+        jobs=int(args.jobs or 0),
+    )
+    return 0
 
 
 def _cmd_retag(args: argparse.Namespace, cfg: Config) -> int:

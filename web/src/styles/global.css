@@ -1008,6 +1008,7 @@ label.chip {
 .tag[data-cat="节奏"],
 .tag[data-cat="结构"],
 .tag[data-cat="人声特征"],
+.tag[data-cat="声音类型"],
 .tag[data-cat="事件"] {
   color: #d8c4ff;
   background: rgba(139, 92, 246, 0.12);
@@ -1020,6 +1021,7 @@ label.chip {
 .tag[data-cat="时代"],
 .tag[data-cat="物件"],
 .tag[data-cat="文字量"],
+.tag[data-cat="规则用途"],
 .tag[data-cat="字幕"] {
   color: #b6c2d4;
   background: rgba(255, 255, 255, 0.055);

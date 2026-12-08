@@ -22,6 +22,7 @@ from datetime import datetime, timezone
 from typing import Any, Optional, Sequence
 
 from .ads import AdCandidate
+from .config import dimension_key
 from .db import Database
 
 log = logging.getLogger(__name__)
@@ -156,11 +157,14 @@ def map_event_units(
 
 def _clear_derived_tags(db: Database, asset_id: int) -> None:
     placeholders = ",".join("?" * len(_MACHINE_SOURCES))
+    # 维度键按素材类型取(ADR 0008): 同名标签在不同维度是两条记录, 不能按名称全局删。
+    row = db.conn.execute("SELECT kind FROM assets WHERE id = ?", (asset_id,)).fetchone()
+    dim = dimension_key("事件", str(row["kind"]) if row else "video")
     db.conn.execute(
         f"DELETE FROM unit_tags WHERE source IN ({placeholders}) AND tag_id IN "
-        "(SELECT id FROM tags WHERE name IN (?, ?)) AND unit_id IN "
+        "(SELECT id FROM tags WHERE dimension_key = ? AND name IN (?, ?)) AND unit_id IN "
         "(SELECT id FROM units WHERE asset_id = ?)",
-        (*_MACHINE_SOURCES, TAG_AD, TAG_GAMBLING, asset_id),
+        (*_MACHINE_SOURCES, dim, TAG_AD, TAG_GAMBLING, asset_id),
     )
 
 
