@@ -13,7 +13,7 @@ export interface Stats {
 interface Props {
   title?: string;
   query?: string;
-  active?: 'assets' | 'search' | null;
+  active?: 'assets' | 'search' | 'jobs' | 'tags' | null;
   stats?: Stats | null;
 }
 
@@ -65,6 +65,8 @@ const { title = '资产库', query = '', active = null, stats = null } = Astro.p
         <nav class="nav" aria-label="主导航">
           <a class:list={['nav__link', active === 'assets' && 'is-on']} href="/">资产库</a>
           <a class:list={['nav__link', active === 'search' && 'is-on']} href="/search">单元检索</a>
+          <a class:list={['nav__link', active === 'jobs' && 'is-on']} href="/jobs">任务</a>
+          <a class:list={['nav__link', active === 'tags' && 'is-on']} href="/tags">标签</a>
         </nav>
 
         {

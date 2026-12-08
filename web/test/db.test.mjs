@@ -119,6 +119,10 @@ test('getUnit：详情含标签、特征与邻居', () => {
   assert.equal(unit.neighbors.prev, null);
   assert.equal(unit.neighbors.next, 2);
   assert.equal(unit.features?.brightness, 42.5);
+  // 多帧证据透传到前端(抽屉用它渲染 "2/3"); 没有证据的标签保持 null, 不造假置信度
+  const withEvidence = unit.tags.find((tag) => tag.supportCount === 2);
+  assert.equal(withEvidence?.frameCount, 3);
+  assert.ok(unit.tags.some((tag) => tag.supportCount === null));
 });
 
 test('listUnitsOfAsset：按标签过滤', () => {

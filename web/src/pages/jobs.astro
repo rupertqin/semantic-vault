@@ -1,0 +1,297 @@
+---
+import Base from '../layouts/Base.astro';
+import { assetOptions, stats } from '../lib/queries.ts';
+import { listJobs } from '../lib/jobs.ts';
+import { KIND_LABELS } from '../lib/format.ts';
+
+const assets = assetOptions();
+const allStats = stats();
+const jobs = listJobs();
+const running = jobs.some((job) => job.status === 'running');
+
+const OPS = [
+  { id: 'analyze', label: '入库', hint: '文件/目录 → 资产 + 语义单元' },
+  { id: 'caption', label: '补描述', hint: 'VLM 重跑 / 增量补全' },
+  { id: 'ocr-facts', label: '画面回填', hint: '广告/字卡/文字量/字幕' },
+  { id: 'thumbs', label: '缩略图', hint: '视频中点帧 / 音频波形' },
+  { id: 'gallery', label: '素材页', hint: '生成 output/gallery.html' },
+  { id: 'export', label: '导出', hint: 'CSV / JSON 元数据' },
+  { id: 'extract', label: '切段', hint: '按单元切成独立片段' },
+  { id: 'retag', label: '音频角色', hint: '从向量重算用途' },
+  { id: 'delete', label: '删除', hint: '只移除库记录，源文件不动' },
+];
+
+const allowed = new Set(OPS.map((item) => item.id));
+const requested = String(Astro.url.searchParams.get('op') ?? '');
+const op = allowed.has(requested) ? requested : 'analyze';
+const assetParam = Number(Astro.url.searchParams.get('asset') ?? 0);
+
+const KIND_LABEL = {
+  analyze: '入库',
+  caption: '补描述',
+  'ocr-facts': '画面回填',
+  thumbs: '缩略图',
+  gallery: '素材页',
+  'export': '导出',
+  extract: '切段',
+  retag: '音频角色',
+  'delete': '删除',
+};
+const STATUS_LABEL = {
+  running: '进行中',
+  done: '已完成',
+  failed: '失败',
+  canceled: '已取消',
+  interrupted: '已中断',
+};
+const fmtWhen = (iso) =>
+  new Date(iso).toLocaleString('zh-CN', {
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+---
+
+<Base title="任务中心" active="jobs" stats={allStats}>
+  <section class="jobs-intro">
+    <div>
+      <p class="eyebrow">MISSION CONTROL</p>
+      <h1>任务中心</h1>
+      <p class="page-lead">
+        把命令行操作搬到界面：入库、补描述、画面回填、缩略图、导出、切段、删除。
+        同一时间只跑一个任务，进度与日志实时回传；入库与删除支持撤销。
+      </p>
+    </div>
+    <div class="jobs-intro__meta">
+      <span class={`pill ${running ? 'pill--live' : ''}`}>
+        <i class="pill__dot"></i>{running ? '任务运行中' : '空闲'}
+      </span>
+      <span class="pill">任务记录 <b>{jobs.length}</b></span>
+    </div>
+  </section>
+
+  <div class="jobs-layout" data-jobs-root data-active-op={op}>
+    <aside class="job-form panel">
+      <div class="section-head">
+        <h2>新建任务</h2>
+        <span class="hint">同一时间一个</span>
+      </div>
+
+      <div class="op-grid" role="tablist" aria-label="任务类型">
+        {OPS.map((item) => (
+          <button
+            class:list={['op', item.id === op && 'is-on']}
+            type="button"
+            role="tab"
+            aria-selected={item.id === op ? 'true' : 'false'}
+            data-op={item.id}
+            title={item.hint}
+          >
+            {item.label}
+          </button>
+        ))}
+      </div>
+
+      <form class="job-fields" data-job-form data-op={op}>
+        <input type="hidden" name="kind" value={op} />
+
+        <label class="field">
+          <span>资产</span>
+          <input type="search" placeholder="筛选资产名…" data-asset-filter autocomplete="off" />
+          <select name="assetId" data-asset-select>
+            <option value="0">不指定（全库）</option>
+            {assets.map((asset) => (
+              <option
+                value={asset.id}
+                data-kind={asset.kind}
+                selected={asset.id === assetParam ? true : undefined}
+              >
+                #{asset.id} · {KIND_LABELS[asset.kind] ?? asset.kind} · {asset.name}
+              </option>
+            ))}
+          </select>
+          <small data-asset-hint>入库不需要选资产；其余任务可选某部片，留空表示全库。</small>
+        </label>
+
+        <div class="op-panel" data-op-panel="analyze" hidden={op !== 'analyze' ? true : undefined}>
+          <label class="field">
+            <span>文件或目录（一行一个）</span>
+            <textarea name="inputs" rows="4" placeholder="/Volumes/T9/Movies/新片.mp4&#10;/Volumes/T9/Movies/新素材目录/"></textarea>
+          </label>
+          <div class="field-row">
+            <label class="check"><input type="checkbox" name="resume" /> 断点续跑</label>
+            <label class="check"><input type="checkbox" name="noCaption" /> 不跑描述</label>
+            <label class="check"><input type="checkbox" name="noClap" /> 不跑音频向量</label>
+            <label class="check"><input type="checkbox" name="extract" /> 同时切段</label>
+          </div>
+          <label class="field field--inline">
+            <span>并发</span>
+            <input type="number" name="jobs" min="0" max="32" placeholder="默认" />
+          </label>
+        </div>
+
+        <div class="op-panel" data-op-panel="caption" hidden={op !== 'caption' ? true : undefined}>
+          <div class="field-row">
+            <label class="field field--inline"><span>条数上限</span><input type="number" name="limit" min="0" placeholder="不限" /></label>
+            <label class="field field--inline"><span>抽样</span><input type="number" name="sample" min="0" placeholder="不限" /></label>
+          </div>
+          <label class="check"><input type="checkbox" name="redo" /> 重跑已有机器描述（人工描述不动）</label>
+        </div>
+
+        <div class="op-panel" data-op-panel="ocr-facts" hidden={op !== 'ocr-facts' ? true : undefined}>
+          <div class="field-row">
+            <label class="field field--inline"><span>条数上限</span><input type="number" name="limit" min="0" placeholder="不限" /></label>
+            <label class="field field--inline"><span>并发</span><input type="number" name="jobs" min="0" max="32" placeholder="默认" /></label>
+          </div>
+          <label class="check"><input type="checkbox" name="force" /> 强制重新抽帧（换采样参数后用）</label>
+        </div>
+
+        <div class="op-panel" data-op-panel="thumbs" hidden={op !== 'thumbs' ? true : undefined}>
+          <label class="check"><input type="checkbox" name="force" /> 覆盖已有缩略图</label>
+        </div>
+
+        <div class="op-panel" data-op-panel="gallery" hidden={op !== 'gallery' ? true : undefined}>
+          <p class="op-note">生成单文件素材页，产物在 <code>output/gallery.html</code>，完成后可直接打开。</p>
+        </div>
+
+        <div class="op-panel" data-op-panel="export" hidden={op !== 'export' ? true : undefined}>
+          <div class="field-row">
+            <label class="field field--inline">
+              <span>格式</span>
+              <select name="format"><option value="csv">CSV</option><option value="json">JSON</option></select>
+            </label>
+            <label class="field field--inline"><span>只导出标签</span><input type="text" name="tag" placeholder="可选" /></label>
+          </div>
+          <p class="op-note">需要选择资产；导出到 <code>output/&lt;资产名&gt;/units.csv</code>。</p>
+        </div>
+
+        <div class="op-panel" data-op-panel="extract" hidden={op !== 'extract' ? true : undefined}>
+          <p class="op-note">需要选择资产；按语义单元切成 <code>scene_XXX</code> 文件，写到资产输出目录。</p>
+        </div>
+
+        <div class="op-panel" data-op-panel="retag" hidden={op !== 'retag' ? true : undefined}>
+          <div class="field-row">
+            <label class="field field--inline"><span>最低分</span><input type="number" name="minScore" step="0.01" placeholder="默认" /></label>
+            <label class="field field--inline"><span>最低差距</span><input type="number" name="minMargin" step="0.01" placeholder="默认" /></label>
+          </div>
+          <label class="check"><input type="checkbox" name="refreshEmbeddings" /> 重算向量</label>
+          <label class="check"><input type="checkbox" name="dryRun" /> 只预览不写库</label>
+        </div>
+
+        <div class="op-panel" data-op-panel="delete" hidden={op !== 'delete' ? true : undefined}>
+          <p class="notice notice--danger">
+            只删除数据库记录与生成的缩略图/切片，<strong>源文件不会动</strong>。
+            删除完成后可在任务记录里撤销（缩略图需重新生成）。
+          </p>
+          <label class="check"><input type="checkbox" name="dryRun" /> 仅预览（dry-run，不删除）</label>
+          <p class="op-note">点「开始任务」后会弹出确认框，确认后才真正删除。</p>
+        </div>
+
+        <div class="job-submit">
+          <button class="btn btn--primary" type="submit" data-job-start>开始任务</button>
+          <span class="hint" data-job-hint>同一时间只允许一个任务</span>
+        </div>
+      </form>
+      <noscript><p class="notice">任务中心需要 JavaScript 才能启动与查看进度。</p></noscript>
+    </aside>
+
+    <section class="job-history">
+      <div class="section-head">
+        <h2>任务记录</h2>
+        <span class="hint">保留最近 80 条</span>
+      </div>
+
+      {jobs.length === 0 && (
+        <div class="empty">
+          <div class="empty__title">还没有任务</div>
+          <p class="empty__hint">从左侧选一个操作，入库一部片或补一次描述。</p>
+        </div>
+      )}
+
+      <div class="job-list" data-job-list>
+        {jobs.map((job) => {
+          const pct = job.progress.percent;
+          return (
+            <article class="job" data-job-id={job.id} data-status={job.status}>
+              <header class="job__head">
+                <span class="job__kind">{KIND_LABEL[job.kind] ?? job.kind}</span>
+                <strong class="job__title">{job.title}</strong>
+                <span class:list={['job__status', `is-${job.status}`]} data-job-status>
+                  {STATUS_LABEL[job.status] ?? job.status}
+                </span>
+                <time class="job__time">{fmtWhen(job.createdAt)}</time>
+              </header>
+
+              <div class:list={['job__bar', pct === null && job.status === 'running' && 'is-indeterminate']}>
+                <span
+                  data-job-bar
+                  style={pct !== null ? `width:${Math.max(0, Math.min(100, pct)).toFixed(1)}%` : undefined}
+                />
+              </div>
+
+              <div class="job__meta">
+                <span data-job-message>{job.message}</span>
+                <span data-job-percent>{pct !== null ? `${pct.toFixed(0)}%` : ''}</span>
+              </div>
+
+              {job.errorHint && <p class="job__hint">{job.errorHint}</p>}
+
+              {job.artifactUrls.length > 0 && (
+                <div class="job__artifacts">
+                  {job.artifactUrls.map((artifact) => (
+                    <a class="chip" href={artifact.url} target="_blank" rel="noreferrer">
+                      {artifact.label}
+                    </a>
+                  ))}
+                </div>
+              )}
+
+              <details class="job__logbox">
+                <summary>日志</summary>
+                <pre data-job-log>{job.log}</pre>
+              </details>
+
+              <footer class="job__actions">
+                {job.status === 'running' && (
+                  <button class="btn btn--ghost btn--danger" type="button" data-job-cancel={job.id}>
+                    取消
+                  </button>
+                )}
+                {job.undoable && !job.undone && job.status !== 'running' && (
+                  <button class="btn btn--ghost" type="button" data-job-undo={job.id}>
+                    撤销
+                  </button>
+                )}
+                {job.undone && <span class="job__tag">已撤销</span>}
+                {!job.undoable && job.status === 'done' && job.kind !== 'delete' && (
+                  <span class="job__tag job__tag--muted">可重跑覆盖，不提供撤销</span>
+                )}
+              </footer>
+            </article>
+          );
+        })}
+      </div>
+    </section>
+  </div>
+
+  <dialog class="modal" data-delete-confirm aria-labelledby="delete-confirm-title">
+    <form method="dialog" class="modal__panel">
+      <p class="eyebrow">DANGER ZONE</p>
+      <h2 class="modal__title" id="delete-confirm-title">确认删除库记录？</h2>
+      <p class="modal__target">目标资产：<strong data-delete-target>—</strong></p>
+      <ul class="modal__list">
+        <li>只删除数据库记录与生成的缩略图/切片，<strong>源文件不会动</strong>。</li>
+        <li>删除完成后可在任务记录里点「撤销」写回；缩略图需重新生成。</li>
+      </ul>
+      <div class="modal__actions">
+        <button class="btn btn--ghost" type="submit" value="cancel" autofocus>取消</button>
+        <button class="btn btn--danger-solid" type="submit" value="ok">确认删除</button>
+      </div>
+    </form>
+  </dialog>
+</Base>
+
+<script>
+  import '../scripts/jobs.ts';
+</script>

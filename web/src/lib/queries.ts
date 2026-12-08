@@ -5,6 +5,7 @@
  */
 import { all, one, type SqlValue } from './db.ts';
 import { matchExpr, splitQuery } from './search.ts';
+import { DEFAULT_PRIOR, summarizePrevalence } from './tagstats.ts';
 
 export type Kind = 'video' | 'audio' | 'image';
 
@@ -48,6 +49,9 @@ export interface UnitTag {
   source: string;
   score: number | null;
   status: string | null;
+  /** 多帧证据: 有几帧支持这个取值 / 一共解析了几帧(VLM 多帧运行才有, 否则 null)。 */
+  supportCount: number | null;
+  frameCount: number | null;
 }
 
 export interface UnitRow {
@@ -79,11 +83,17 @@ export interface AssetDetail extends AssetRow {
 
 export interface UnitDetail extends UnitRow {
   asset_path: string;
+  /** 源文件是否有音轨；无音轨的视频不请求 /media/unit/{id}/audio（会 415）。 */
+  asset_has_audio: boolean;
   shot_type: string | null;
   content: string | null;
   pace: string | null;
   audio: string | null;
   suggested_use: string | null;
+  /** 情绪双轴（ADR 0009）：-1/0/1 与 0/1/2 的档位坐标；NULL = 没判出来。 */
+  valence: number | null;
+  arousal: number | null;
+  emotion_model: string | null;
   description_model: string | null;
   description_at: string | null;
   text_lines: number | null;
@@ -174,16 +184,124 @@ export function stats(): Stats {
   return out;
 }
 
-/** 标签字典：只返回真正被用到的标签（未使用的不进筛选面板）。 */
+/**
+ * 标签字典：只返回真正被用到的标签（未使用的不进筛选面板）。
+ *
+ * 按 (名称, 中文类别) 聚合：tags 现在按 dimension_key 分开存（ADR 0008），
+ * 「温馨」在 video.emotion 与 audio.emotion 是两行，但筛选面板按名字过滤，
+ * 所以这里合并计数；类别不同（如「人群」既是 video.crowd 又是 audio.source）
+ * 仍分两条，各自归到自己的分组里。
+ */
 export function listTags(): TagInfo[] {
   return all<{ name: string; category: string; count: number }>(
     `SELECT t.name AS name, COALESCE(NULLIF(t.category, ''), '其他') AS category,
-            COUNT(ut.unit_id) AS count
+            COUNT(DISTINCT ut.unit_id) AS count
        FROM tags t JOIN unit_tags ut ON ut.tag_id = t.id
-      GROUP BY t.id
+      GROUP BY t.name, COALESCE(NULLIF(t.category, ''), '其他')
      HAVING COUNT(ut.unit_id) > 0
       ORDER BY category, count DESC, name`,
   ).map((row) => ({ name: str(row.name), category: str(row.category), count: num(row.count) }));
+}
+
+const SCOPE_NAME: Record<string, string> = { video: '视频', audio: '音频', image: '图片' };
+
+export function scopeLabel(scope: Kind): string {
+  return SCOPE_NAME[scope] ?? scope;
+}
+
+/** 该 scope 的单元/资产总量，作为占比分母（标签统计页头部与百分比都用它）。 */
+export function scopeTotals(scope: Kind): { units: number; assets: number } {
+  const row = one<{ units: number; assets: number }>(
+    `SELECT COUNT(*) AS units, COUNT(DISTINCT a.id) AS assets
+       FROM units u JOIN assets a ON a.id = u.asset_id
+      WHERE a.kind = ?`,
+    scope,
+  );
+  return { units: num(row?.units), assets: num(row?.assets) };
+}
+
+export interface TagStat extends TagInfo {
+  scope: Kind;
+  unitCount: number;
+  assetCount: number;
+  /** 该标签单元数 / scope 总单元数（长片说了算，真实出现频率）。 */
+  unitPrevalence: number;
+  /** 各资产内部占比的裸平均（小素材会刷到 100%，只作对照）。 */
+  assetMeanPrevalence: number;
+  /** Beta-Binomial 收缩后的资产平均占比（消除长短素材的权重差）。 */
+  shrunkPrevalence: number;
+}
+
+/**
+ * 标签统计（按 media scope 分开算）。
+ *
+ * 口径问题见 lib/tagstats.ts：全库求和会被长片支配，资产裸平均会被单单元素材
+ * 刷成 100%，所以这里三个数一起给，页面上并排展示，不做任何覆盖。
+ */
+export function listTagStats(scope: Kind, alpha = DEFAULT_PRIOR): TagStat[] {
+  const totals = scopeTotals(scope);
+  const rows = all<{
+    name: string;
+    category: string;
+    asset_id: number;
+    k: number;
+    n: number;
+  }>(
+    `WITH scoped AS (
+       SELECT u.id AS unit_id, u.asset_id AS asset_id
+         FROM units u JOIN assets a ON a.id = u.asset_id
+        WHERE a.kind = ?
+     ),
+     asset_n AS (SELECT asset_id, COUNT(*) AS n FROM scoped GROUP BY asset_id),
+     pair AS (
+       SELECT ut.tag_id AS tag_id, s.asset_id AS asset_id,
+              COUNT(DISTINCT ut.unit_id) AS k
+         FROM unit_tags ut JOIN scoped s ON s.unit_id = ut.unit_id
+        GROUP BY ut.tag_id, s.asset_id
+     )
+     SELECT t.name AS name, COALESCE(NULLIF(t.category, ''), '其他') AS category,
+            p.asset_id AS asset_id, p.k AS k, an.n AS n
+       FROM pair p
+       JOIN tags t ON t.id = p.tag_id
+       JOIN asset_n an ON an.asset_id = p.asset_id`,
+    scope,
+  );
+
+  // 同一 name 可能出现在不同维度（温馨 = video.emotion / audio.emotion），
+  // 所以聚合键是 (类别, 名称)，不能只用名称。
+  const grouped = new Map<
+    string,
+    { name: string; category: string; rows: { k: number; n: number }[] }
+  >();
+  for (const row of rows) {
+    const name = str(row.name);
+    const category = str(row.category);
+    const key = `${category}\u0000${name}`;
+    const bucket = grouped.get(key) ?? { name, category, rows: [] };
+    bucket.rows.push({ k: num(row.k), n: num(row.n) });
+    grouped.set(key, bucket);
+  }
+
+  const out: TagStat[] = [];
+  for (const bucket of grouped.values()) {
+    const prevalence = summarizePrevalence(bucket.rows, totals.units, alpha);
+    out.push({
+      name: bucket.name,
+      category: bucket.category,
+      scope,
+      unitCount: prevalence.unitCount,
+      assetCount: prevalence.assetCount,
+      unitPrevalence: prevalence.unitPrevalence,
+      assetMeanPrevalence: prevalence.assetMeanPrevalence,
+      shrunkPrevalence: prevalence.shrunkPrevalence,
+    });
+  }
+  return out.sort(
+    (a, b) =>
+      b.shrunkPrevalence - a.shrunkPrevalence ||
+      b.assetCount - a.assetCount ||
+      a.name.localeCompare(b.name, 'zh-CN'),
+  );
 }
 
 /** 筛选面板用的资产下拉（242 条量级，一次取完）。 */
@@ -354,7 +472,8 @@ export function unitTagsDetail(unitIds: readonly number[]): Map<number, UnitTag[
   const placeholders = unitIds.map(() => '?').join(',');
   const rows = all<Record<string, unknown>>(
     `SELECT ut.unit_id, t.name, COALESCE(NULLIF(t.category, ''), '其他') AS category,
-            COALESCE(ut.source, 'auto') AS source, ut.score, ut.status
+            COALESCE(ut.source, 'auto') AS source, ut.score, ut.status,
+            ut.support_count, ut.frame_count
        FROM unit_tags ut JOIN tags t ON t.id = ut.tag_id
       WHERE ut.unit_id IN (${placeholders})
       ORDER BY ut.unit_id, t.category, t.name`,
@@ -369,6 +488,8 @@ export function unitTagsDetail(unitIds: readonly number[]): Map<number, UnitTag[
       source: str(row.source),
       score: numOrNull(row.score),
       status: strOrNull(row.status),
+      supportCount: numOrNull(row.support_count),
+      frameCount: numOrNull(row.frame_count),
     });
     map.set(unitId, list);
   }
@@ -619,7 +740,8 @@ export function assetTagCounts(assetId: number, limit = 24): TagInfo[] {
 
 export function getUnit(unitId: number): UnitDetail | null {
   const row = one<Record<string, unknown>>(
-    `SELECT s.*, a.name AS asset_name, a.path AS asset_path, a.kind AS asset_kind
+    `SELECT s.*, a.name AS asset_name, a.path AS asset_path, a.kind AS asset_kind,
+            a.has_audio AS asset_has_audio
        FROM units s JOIN assets a ON a.id = s.asset_id
       WHERE s.id = ?`,
     unitId,
@@ -654,11 +776,15 @@ export function getUnit(unitId: number): UnitDetail | null {
   return {
     ...base,
     asset_path: str(row.asset_path),
+    asset_has_audio: num(row.asset_has_audio) !== 0,
     shot_type: strOrNull(row.shot_type),
     content: strOrNull(row.content),
     pace: strOrNull(row.pace),
     audio: strOrNull(row.audio),
     suggested_use: strOrNull(row.suggested_use),
+    valence: numOrNull(row.valence),
+    arousal: numOrNull(row.arousal),
+    emotion_model: strOrNull(row.emotion_model),
     description_model: strOrNull(row.description_model),
     description_at: strOrNull(row.description_at),
     text_lines: numOrNull(row.text_lines),

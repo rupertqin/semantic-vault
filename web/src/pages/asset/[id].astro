@@ -205,7 +205,10 @@ const tagHref = (name: string) =>
                 </small>
               </h1>
               <div class="toolbar">
-                <button class="btn" type="button" data-gen-thumbs={asset.id}>生成缺失缩略图</button>
+                <a class="btn btn--ghost" href={`/jobs?op=thumbs&asset=${asset.id}`}>缩略图</a>
+                <a class="btn btn--ghost" href={`/jobs?op=export&asset=${asset.id}`}>导出</a>
+                <a class="btn btn--ghost" href={`/jobs?op=extract&asset=${asset.id}`}>切段</a>
+                <a class="btn btn--ghost btn--danger" href={`/jobs?op=delete&asset=${asset.id}`}>删除</a>
                 {q && <a class="btn btn--ghost" href={`/asset/${asset.id}`}>清除关键词</a>}
               </div>
             </div>

@@ -1,0 +1,109 @@
+---
+import Base from '../layouts/Base.astro';
+import { listTagStats, scopeLabel, scopeTotals, stats, type Kind } from '../lib/queries.ts';
+import { DEFAULT_PRIOR } from '../lib/tagstats.ts';
+
+const allStats = stats();
+
+const SCOPES: Kind[] = ['video', 'audio', 'image'];
+const requested = String(Astro.url.searchParams.get('scope') ?? '');
+const scope: Kind = (SCOPES as string[]).includes(requested) ? (requested as Kind) : 'video';
+
+const totals = scopeTotals(scope);
+const tags = listTagStats(scope);
+
+const groups = new Map<string, typeof tags>();
+for (const tag of tags) {
+  const list = groups.get(tag.category) ?? [];
+  list.push(tag);
+  groups.set(tag.category, list);
+}
+const ordered = [...groups.entries()].sort(
+  (a, b) => b[1].length - a[1].length || a[0].localeCompare(b[0], 'zh-CN'),
+);
+
+const pct = (value: number): string => `${(value * 100).toFixed(1)}%`;
+const majorTags = tags.filter((tag) => tag.assetCount >= 3).length;
+---
+
+<Base title="标签字典" active="tags" stats={allStats}>
+  <section class="jobs-intro">
+    <div>
+      <p class="eyebrow">TAXONOMY</p>
+      <h1>标签字典</h1>
+      <p class="page-lead">
+        统计口径决定你看到的「分布」。这里同时给三个数：<strong>单元占比</strong>（真实出现频率，长片说了算）、
+        <strong>资产占比</strong>（各片内部比例的裸平均，短素材会失真）、
+        <strong>收缩占比</strong>（Beta-Binomial 收缩，α={DEFAULT_PRIOR}，长短素材等权）。
+        排序用收缩占比，其它两列只作对照，不做覆盖。
+      </p>
+    </div>
+    <div class="jobs-intro__meta">
+      <span class="pill">{scopeLabel(scope)}单元 <b>{totals.units.toLocaleString('zh-CN')}</b></span>
+      <span class="pill">资产 <b>{totals.assets}</b></span>
+      <span class="pill">标签 <b>{tags.length}</b></span>
+    </div>
+  </section>
+
+  <nav class="scope-tabs" aria-label="素材类型">
+    {SCOPES.map((item) => (
+      <a class:list={['scope-tab', item === scope && 'is-on']} href={`/tags?scope=${item}`}>
+        {scopeLabel(item)}
+      </a>
+    ))}
+  </nav>
+
+  <p class="hint stat-note">
+    {totals.assets} 个{scopeLabel(scope)}资产里，{majorTags} 个标签至少出现在 3 个资产中；
+    按「资产占比」排序会把只出现一两次的标签顶到前面，按「收缩占比」才是等权后的真实普遍度。
+  </p>
+
+  <div class="tag-groups">
+    {ordered.map(([category, items]) => (
+      <section class="panel tag-group">
+        <div class="section-head">
+          <h2>{category}</h2>
+          <span class="hint">{items.length} 个标签</span>
+        </div>
+        <table class="stat-table">
+          <thead>
+            <tr>
+              <th>标签</th>
+              <th class="num">单元数</th>
+              <th class="num">资产数</th>
+              <th class="num">单元占比</th>
+              <th class="num">资产占比</th>
+              <th class="num">收缩占比</th>
+            </tr>
+          </thead>
+          <tbody>
+            {items.map((tag) => (
+              <tr>
+                <td>
+                  <a class="chip" href={`/search?tag=${encodeURIComponent(tag.name)}`}>{tag.name}</a>
+                </td>
+                <td class="num">{tag.unitCount.toLocaleString('zh-CN')}</td>
+                <td class="num">{tag.assetCount}</td>
+                <td class="num is-muted">{pct(tag.unitPrevalence)}</td>
+                <td class="num is-muted">{pct(tag.assetMeanPrevalence)}</td>
+                <td class="num is-strong">
+                  <span class="stat-bar" aria-hidden="true">
+                    <i style={`width:${Math.min(100, tag.shrunkPrevalence * 100).toFixed(1)}%`} />
+                  </span>
+                  {pct(tag.shrunkPrevalence)}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </section>
+    ))}
+  </div>
+
+  {tags.length === 0 && (
+    <div class="empty">
+      <div class="empty__title">还没有{scopeLabel(scope)}标签</div>
+      <p class="empty__hint">先跑一次 analyze 或 caption，标签会自动生成。</p>
+    </div>
+  )}
+</Base>

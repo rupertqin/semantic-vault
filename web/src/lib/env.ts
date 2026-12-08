@@ -5,6 +5,7 @@
  * Astro 在服务端会注入 import.meta.env，node --test 下没有，所以两处都读。
  */
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 
 function envVar(name: string): string | undefined {
@@ -84,6 +85,47 @@ export function clipMaxWidth(): number {
   return Number.isFinite(raw) && raw > 0 ? Math.floor(raw) : 0;
 }
 
+function findOnPath(name: string): string | null {
+  const entries = (process.env.PATH ?? '').split(path.delimiter);
+  for (const dir of entries) {
+    if (!dir) continue;
+    const file = path.join(dir, name);
+    try {
+      fs.accessSync(file, fs.constants.X_OK);
+      return file;
+    } catch {
+      /* 继续找 */
+    }
+  }
+  return null;
+}
+
+/**
+ * Python CLI 入口。优先显式环境变量，其次 PATH，最后探测常见的 conda/venv 位置。
+ * 从 IDE/桌面启动 web 时 PATH 往往没有 conda 环境，这一步能省掉手工配置。
+ */
 export function pythonCliBin(): string {
-  return envVar('SEMANTIC_VIDEO_BIN') || 'semantic-video';
+  const explicit = envVar('SEMANTIC_VIDEO_BIN');
+  if (explicit) return explicit;
+
+  const onPath = findOnPath('semantic-video');
+  if (onPath) return onPath;
+
+  const candidates = [
+    path.join(repoRoot(), '.venv', 'bin', 'semantic-video'),
+    process.env.CONDA_PREFIX
+      ? path.join(process.env.CONDA_PREFIX, 'bin', 'semantic-video')
+      : '',
+    path.join(os.homedir(), 'miniconda3', 'envs', 'semantic', 'bin', 'semantic-video'),
+    path.join(os.homedir(), 'anaconda3', 'envs', 'semantic', 'bin', 'semantic-video'),
+  ].filter(Boolean);
+  for (const candidate of candidates) {
+    try {
+      fs.accessSync(candidate, fs.constants.X_OK);
+      return candidate;
+    } catch {
+      /* 继续找 */
+    }
+  }
+  return 'semantic-video';
 }

@@ -31,6 +31,7 @@ export function makeTestDb(file) {
     CREATE TABLE unit_tags (
       unit_id INTEGER NOT NULL, tag_id INTEGER NOT NULL, source TEXT, score REAL,
       confidence REAL, model_name TEXT, model_version TEXT, status TEXT,
+      support_count INTEGER, frame_count INTEGER,
       PRIMARY KEY (unit_id, tag_id)
     );
     CREATE VIRTUAL TABLE units_fts USING fts5(
@@ -76,6 +77,10 @@ export function makeTestDb(file) {
   unitTag.run(1, 3, 'cv', 'detected');
   unitTag.run(3, 4, 'user', 'detected');
   unitTag.run(4, 5, 'vlm', 'detected');
+  // 多帧证据只挂在情绪标签上(vote_scope=mood): 3 帧里 2 帧支持, 其余仍为 NULL
+  db.prepare(
+    'UPDATE unit_tags SET support_count = 2, frame_count = 3 WHERE unit_id = 1 AND tag_id = 1',
+  ).run();
   unitTag.run(5, 6, 'clap', 'detected');
 
   const units = [

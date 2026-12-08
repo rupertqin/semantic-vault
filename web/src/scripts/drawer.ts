@@ -10,6 +10,9 @@ interface UnitTag {
   source: string;
   score: number | null;
   status: string | null;
+  /** 多帧证据: 3 帧里 2 帧支持 -> "2/3"；单帧/无证据是 null，不显示。 */
+  supportCount?: number | null;
+  frameCount?: number | null;
 }
 
 interface UnitMedia {
@@ -18,6 +21,8 @@ interface UnitMedia {
   audio: string;
   image: string;
   thumb: string | null;
+  /** 源文件有音轨才挂 <audio>；否则 /audio 会回 415。 */
+  hasAudio?: boolean;
 }
 
 interface DrawerUnit {
@@ -35,6 +40,10 @@ interface DrawerUnit {
   pace: string | null;
   audio: string | null;
   suggested_use: string | null;
+  /** 情绪双轴（ADR 0009）：连续坐标，NULL = 没判出来，不是 0。 */
+  valence: number | null;
+  arousal: number | null;
+  emotion_model: string | null;
   text_lines: number | null;
   subtitle_band: number | null;
   tags: UnitTag[];
@@ -85,6 +94,16 @@ function rangeText(unit: DrawerUnit): string {
   return `${clock(unit.start_time)}–${clock(unit.end_time)} · ${(unit.duration ?? 0).toFixed(1)}s`;
 }
 
+/** 情绪双轴：库里存的是档位数值，这里只做显示映射（缺失显示 —）。 */
+const VALENCE_TEXT: Record<string, string> = { '-1': '负面', '0': '中性', '1': '正面' };
+const AROUSAL_TEXT: Record<string, string> = { '0': '低', '1': '中', '2': '高' };
+
+function axisText(value: number | null, table: Record<string, string>): string {
+  if (value === null || value === undefined) return '—';
+  const key = String(value);
+  return table[key] ? `${table[key]} (${value > 0 ? '+' : ''}${value})` : String(value);
+}
+
 const SOURCE_LABELS: Record<string, string> = {
   user: '人工',
   vlm: 'VLM',
@@ -95,6 +114,17 @@ const SOURCE_LABELS: Record<string, string> = {
   auto: '自动',
 };
 
+/**
+ * 多帧证据徽标：「2/3」= 3 帧里 2 帧给到这个取值（support_count/frame_count）。
+ * 只有多帧运行才写这两个字段；单帧或无证据时不渲染 —— 不要造一个看起来像概率的数字。
+ */
+function evidenceBadge(tag: UnitTag): string {
+  const support = tag.supportCount;
+  const total = tag.frameCount;
+  if (support === null || support === undefined || !total || total < 2) return '';
+  return ` <span class="tag__ev" title="多帧一致度（支持帧数/解析帧数）">${support}/${total}</span>`;
+}
+
 function tagEditor(unit: DrawerUnit): string {
   return unit.tags
     .map(
@@ -102,6 +132,7 @@ function tagEditor(unit: DrawerUnit): string {
       <span class="tag-edit" data-source="${esc(tag.source)}" data-tag="${esc(tag.name)}">
         <span class="tag-edit__src">${esc(SOURCE_LABELS[tag.source] ?? tag.source)}</span>
         <span>${esc(tag.name)}</span>
+        ${evidenceBadge(tag)}
         ${tag.source === 'user' ? `<button class="tag-edit__x" type="button" data-remove-tag="${esc(tag.name)}" aria-label="删除标签">✕</button>` : ''}
       </span>`,
     )
@@ -124,23 +155,31 @@ function mediaBlock(unit: DrawerUnit): string {
       <div class="scrub"><div class="scrub__fill" data-scrub></div></div>`;
   }
   // 视频：画面 / 声音两态。video 指向该单元的独立切片（不是整片）。
-  return `
-    <div class="toolbar" style="margin-bottom:8px">
+  // 源文件没有音轨时不渲染「仅声音」和 <audio>，避免 /media/unit/{id}/audio 回 415。
+  const silent = unit.media.hasAudio === false;
+  const toolbar = silent
+    ? ''
+    : `<div class="toolbar" style="margin-bottom:8px">
       <button class="btn" type="button" data-media-mode="video">画面</button>
       <button class="btn" type="button" data-media-mode="audio">仅声音</button>
-    </div>
+    </div>`;
+  const audioFrame = silent
+    ? ''
+    : `<div class="media-frame" data-audio-frame hidden style="aspect-ratio:auto;padding:26px 0">
+      <audio controls preload="auto" src="${esc(unit.media.audio)}"></audio>
+    </div>`;
+  return `
+    ${toolbar}
     <div class="media-frame" data-video-frame>
       <video controls preload="auto" playsinline src="${esc(unit.media.video)}"></video>
       <div class="media-frame__loading" data-video-loading>正在准备当前片段…</div>
     </div>
-    <div class="media-frame" data-audio-frame hidden style="aspect-ratio:auto;padding:26px 0">
-      <audio controls preload="auto" src="${esc(unit.media.audio)}"></audio>
-    </div>
+    ${audioFrame}
     <div class="scrub"><div class="scrub__fill" data-scrub></div></div>
     <div class="media-bar">
       <span>片段 ${rangeText(unit)}</span>
       <span class="dot"></span>
-      <span>只播放当前片段</span>
+      <span>${silent ? '源文件无音轨' : '只播放当前片段'}</span>
     </div>`;
 }
 
@@ -153,6 +192,8 @@ function render(unit: DrawerUnit): void {
     ['类型', unit.asset_kind],
     ['景别', unit.shot_type ?? '—'],
     ['内容', unit.content ?? '—'],
+    ['效价', axisText(unit.valence, VALENCE_TEXT)],
+    ['唤醒', axisText(unit.arousal, AROUSAL_TEXT)],
     ['节奏', unit.pace ?? '—'],
     ['音频', unit.audio ?? '—'],
     ['建议用途', unit.suggested_use ?? '—'],
@@ -331,7 +372,7 @@ function syncCard(unit: DrawerUnit): void {
       .slice(0, 8)
       .map(
         (tag) =>
-          `<span class="tag${tag.source === 'user' ? ' tag--user' : ''}" data-cat="${esc(tag.category)}">${esc(tag.name)}</span>`,
+          `<span class="tag${tag.source === 'user' ? ' tag--user' : ''}" data-cat="${esc(tag.category)}">${esc(tag.name)}${evidenceBadge(tag)}</span>`,
       )
       .join('');
   }

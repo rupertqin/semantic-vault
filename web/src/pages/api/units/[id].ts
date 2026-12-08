@@ -30,6 +30,8 @@ export const GET: APIRoute = ({ params }) => {
         audio: `/media/unit/${unit.id}/audio`,
         image: `/media/full/${unit.id}`,
         thumb: `/media/thumb/${unit.id}`,
+        // 无音轨的源文件不要挂 <audio>：/audio 会回 415，控制台一片红。
+        hasAudio: unit.asset_has_audio,
       },
     });
   } catch (error) {
