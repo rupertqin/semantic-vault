@@ -1,5 +1,5 @@
 """素材清单: 可用区间与可循环判定(纯推导, 不依赖模型)。"""
-from semantic_video import catalog
+from semantic_vault import catalog
 
 
 def test_usable_range_trims_fade():

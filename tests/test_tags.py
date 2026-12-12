@@ -1,6 +1,6 @@
-from semantic_video.config import TagConfig
-from semantic_video.models import UnitFeatures
-from semantic_video.tags import (
+from semantic_vault.config import TagConfig
+from semantic_vault.models import UnitFeatures
+from semantic_vault.tags import (
     _camera_move,
     _lighting,
     _motion_tag,

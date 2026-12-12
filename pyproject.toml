@@ -3,12 +3,12 @@ requires = ["setuptools>=68", "wheel"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "semantic-video"
+name = "semantic-vault"
 version = "0.1.0"
 description = "Register, slice, and semantically tag videos, audio, and images into a searchable local library — without moving the source files."
 readme = "README.md"
 requires-python = ">=3.9"
-authors = [{ name = "semantic-video" }]
+authors = [{ name = "semantic-vault" }]
 dependencies = [
     "numpy>=1.24",
     "opencv-python-headless>=4.8",
@@ -30,14 +30,14 @@ audio = ["torch>=2.0", "transformers>=4.40,<5"]  # CLAP 零样本音频标签与
 dev = ["pytest>=7.0"]
 
 [project.scripts]
-semantic-video = "semantic_video.cli:main"
+semantic-vault = "semantic_vault.cli:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
 
 [tool.setuptools.package-data]
 # 广告检测用的 Swift OCR 源码随包分发(运行时用 swiftc 编译, 无 pip 依赖)
-semantic_video = ["tools/*.swift"]
+semantic_vault = ["tools/*.swift"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

@@ -3,7 +3,7 @@
 设计边界(见 docs/adr/0002):
 
 - 这里**只产出可测量的 Technical Features**, 不产生语义标签;
-- 语义标签由 :mod:`semantic_video.clap`(零样本)或人工标注写入;
+- 语义标签由 :mod:`semantic_vault.clap`(零样本)或人工标注写入;
 - 切段只是派生数据(起止时间), 源文件永不物理切割。
 
 不依赖 librosa: STFT 用 ``numpy.fft.rfft`` + 滑窗向量化, 音频按块解码控制内存。

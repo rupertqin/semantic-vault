@@ -33,7 +33,7 @@ export const GET: APIRoute = async ({ params, request }) => {
         return jsonError(
           415,
           '未找到 ffmpeg，无法生成预览片段',
-          '安装 ffmpeg 或设置 SEMANTIC_VIDEO_FFMPEG。',
+          '安装 ffmpeg 或设置 SEMANTIC_VAULT_FFMPEG。',
         );
       }
       return jsonError(500, '生成预览片段失败', '源文件可能损坏，或视频编码不受支持。');

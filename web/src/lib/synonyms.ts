@@ -1,7 +1,7 @@
 /**
  * 中文检索同义词表（单一数据源）。
  *
- * ⚠️ 必须与 src/semantic_video/search.py 的 SYNONYM_GROUPS 完全一致；
+ * ⚠️ 必须与 src/semantic_vault/search.py 的 SYNONYM_GROUPS 完全一致；
  * tests/test_web_synonyms.py 会用 node 导入本文件做逐组比对，漂移即失败。
  */
 export const SYNONYM_GROUPS: readonly (readonly string[])[] = [

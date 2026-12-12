@@ -3,8 +3,8 @@ import glob
 import re
 import sqlite3
 
-from semantic_video import events
-from semantic_video.db import Database
+from semantic_vault import events
+from semantic_vault.db import Database
 
 LEGACY_SCHEMA = """
 CREATE TABLE videos (
@@ -218,7 +218,7 @@ def test_legacy_db_migrates_and_preserves_ids(tmp_path):
     assert db2.search_units("森林")[0]["id"] == 11
 
     # 旧库 start/end 是 NOT NULL: 迁移后必须能写入图片单元(时间为 NULL)
-    from semantic_video.models import (
+    from semantic_vault.models import (
         AssetInfo, MediaUnit, UnitFeatures, UnitResult, UnitTags,
     )
 
@@ -271,7 +271,7 @@ def test_media_prefixed_db_migrates_to_short_names(tmp_path):
 
 def test_already_renamed_db_relaxes_duration(tmp_path):
     """已改名但 duration 仍 NOT NULL 的库(真实升级路径上的中间态)要能自动修补。"""
-    from semantic_video.models import (
+    from semantic_vault.models import (
         AssetInfo, MediaUnit, UnitFeatures, UnitResult, UnitTags,
     )
 

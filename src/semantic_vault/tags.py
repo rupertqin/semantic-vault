@@ -112,7 +112,7 @@ def derive_tags(
 ) -> list[str]:
     """每个场景派生经典 CV 标签(字幕 + 光线 + 色调 + 运镜 + 动态 + 文字量)。
 
-    ``has_subtitle`` 来自 :mod:`semantic_video.screen` 的逐帧行框判定：有 OCR 事实时
+    ``has_subtitle`` 来自 :mod:`semantic_vault.screen` 的逐帧行框判定：有 OCR 事实时
     以它为准（底部边缘密度 ``lower_text_score`` 会被画面纹理/招牌骗到）；只有老库没判过
     时才退回纯像素阈值。
     """

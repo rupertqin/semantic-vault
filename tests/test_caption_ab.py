@@ -4,7 +4,7 @@ import json
 
 import pytest
 
-from semantic_video import caption_ab as ab
+from semantic_vault import caption_ab as ab
 
 
 def _rows(n_assets=4, per=3):
@@ -207,7 +207,7 @@ def test_score_report_aggregates_and_ignores_blank(tmp_path):
 
 
 def test_line_complete_counts_lines_not_vocab():
-    from semantic_video.config import CAPTION_FIELDS
+    from semantic_vault.config import CAPTION_FIELDS
 
     raw = "\n".join(f"{k}：值" for k in CAPTION_FIELDS)
     assert ab.line_complete(raw) is True
@@ -220,7 +220,7 @@ def test_line_complete_counts_lines_not_vocab():
 
 
 def test_variant_metrics_separates_line_rate_from_complete_rate():
-    from semantic_video.config import CAPTION_FIELDS
+    from semantic_vault.config import CAPTION_FIELDS
 
     full = "\n".join(f"{k}：值" for k in CAPTION_FIELDS)
     rec = _record(1, "base")
@@ -235,7 +235,7 @@ def test_variant_metrics_separates_line_rate_from_complete_rate():
 
 
 def test_resummarize_reparses_raw_and_rewrites_reports(tmp_path):
-    from semantic_video.config import CAPTION_FIELDS
+    from semantic_vault.config import CAPTION_FIELDS
 
     # 原始输出里效价写成「中」: 旧解析器会判成 None, 当前解析器认别名 -> 0.0
     raw = "\n".join(

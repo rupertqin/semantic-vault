@@ -2,7 +2,7 @@
 import numpy as np
 import pytest
 
-from semantic_video import role
+from semantic_vault import role
 
 
 def _features(spec, dim=4):

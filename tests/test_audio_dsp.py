@@ -7,9 +7,9 @@ import cv2
 import numpy as np
 import pytest
 
-from semantic_video import audio
-from semantic_video.config import AudioDspConfig, AudioSegmentConfig
-from semantic_video.models import AssetInfo
+from semantic_vault import audio
+from semantic_vault.config import AudioDspConfig, AudioSegmentConfig
+from semantic_vault.models import AssetInfo
 
 pytestmark = pytest.mark.skipif(
     shutil.which("ffmpeg") is None, reason="音频 DSP 需要系统 ffmpeg"
@@ -194,7 +194,7 @@ def test_describe_has_measurements_only(tmp_path):
 
 
 def test_analyze_file_without_ffmpeg(monkeypatch, tmp_path):
-    import semantic_video.audio as audiomod
+    import semantic_vault.audio as audiomod
 
     monkeypatch.setattr(audiomod.shutil, "which", lambda name: None)
     assert audiomod.analyze_file("whatever.wav", AudioDspConfig()) is None

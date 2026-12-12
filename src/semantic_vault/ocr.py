@@ -1,7 +1,7 @@
 """OCR Provider: 包装项目内 ``tools/vision_ocr.swift``(macOS Vision)。
 
-- 首次使用用 ``swiftc`` 编译到缓存目录(``~/.cache/semantic-video``, 可用
-  ``SEMANTIC_VIDEO_CACHE`` 覆盖), 之后直接复用;
+- 首次使用用 ``swiftc`` 编译到缓存目录(``~/.cache/semantic-vault``, 可用
+  ``SEMANTIC_VAULT_CACHE`` 覆盖), 之后直接复用;
 - **不引入任何 pip 依赖**(不装 ocrmac / pytesseract);
 - 非 macOS 或缺 Xcode 命令行工具时抛 :class:`OcrUnavailable`, 调用方负责降级。
 
@@ -63,9 +63,9 @@ class OcrPage:
 
 
 def cache_dir() -> str:
-    base = os.environ.get("SEMANTIC_VIDEO_CACHE")
+    base = os.environ.get("SEMANTIC_VAULT_CACHE")
     if not base:
-        base = os.path.join(os.path.expanduser("~"), ".cache", "semantic-video")
+        base = os.path.join(os.path.expanduser("~"), ".cache", "semantic-vault")
     return base
 
 

@@ -13,7 +13,7 @@ from pathlib import Path
 
 import pytest
 
-from semantic_video import search
+from semantic_vault import search
 
 ROOT = Path(__file__).resolve().parents[1]
 SYNONYMS_TS = ROOT / "web" / "src" / "lib" / "synonyms.ts"

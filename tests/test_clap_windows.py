@@ -2,8 +2,8 @@
 
 import numpy as np
 
-from semantic_video.clap import LabelHit, _pool, apply_votes, window_ranges
-from semantic_video.config import ClapConfig, embedding_key
+from semantic_vault.clap import LabelHit, _pool, apply_votes, window_ranges
+from semantic_vault.config import ClapConfig, embedding_key
 
 
 def _hit(name: str, dim: str, status: str = "detected", score: float = 0.4) -> LabelHit:

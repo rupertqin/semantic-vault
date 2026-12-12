@@ -82,7 +82,7 @@ class UnitFeatures:
     """单元的技术特征(可测量、可验证; 检索/标签判定用)。
 
     视觉特征对图片同样适用(图片按单帧计算, 运动/光流为 0)。
-    音频特征来自 :mod:`semantic_video.audio` 的 DSP。
+    音频特征来自 :mod:`semantic_vault.audio` 的 DSP。
     ``extra`` 存放类型相关的补充数值(写入 ``features_json``)。
     """
 

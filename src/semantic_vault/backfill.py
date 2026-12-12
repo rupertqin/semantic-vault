@@ -7,7 +7,7 @@
 
 两条路径:
 
-- 库里已有 ``ocr_frames``(逐帧行框) → 直接交给 :mod:`semantic_video.screen` 重判,
+- 库里已有 ``ocr_frames``(逐帧行框) → 直接交给 :mod:`semantic_vault.screen` 重判,
   毫秒级、不碰视频, 换词表/调阈值不必重采帧;
 - 没有行框 → 按资产分组打开一次 ``cv2.VideoCapture``, 逐单元连续 seek, 取与 analyze
   完全相同的采样帧(``sampling.max_frames``), 再由 ``textfacts`` 抽稀到

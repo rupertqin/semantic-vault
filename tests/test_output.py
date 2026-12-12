@@ -1,6 +1,6 @@
 import json
 
-from semantic_video.output import export_rows
+from semantic_vault.output import export_rows
 
 
 def _rows():

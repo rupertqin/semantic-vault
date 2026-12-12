@@ -4,10 +4,10 @@ import os
 
 import pytest
 
-from semantic_video import organize
-from semantic_video.config import Config
-from semantic_video.db import Database
-from semantic_video.models import (
+from semantic_vault import organize
+from semantic_vault.config import Config
+from semantic_vault.db import Database
+from semantic_vault.models import (
     KIND_AUDIO, AssetInfo, MediaUnit, UnitFeatures, UnitResult, UnitTags,
 )
 

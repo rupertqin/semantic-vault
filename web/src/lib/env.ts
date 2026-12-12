@@ -38,11 +38,11 @@ export function repoRoot(): string {
 
 /** SQLite 库文件绝对路径（可能不存在，用 dbExists() 判断）。 */
 export function dbFile(): string {
-  const explicit = envVar('SEMANTIC_VIDEO_DB');
+  const explicit = envVar('SEMANTIC_VAULT_DB');
   if (explicit) return path.resolve(explicit);
-  const out = envVar('SEMANTIC_VIDEO_OUTPUT');
-  if (out) return path.resolve(out, 'semantic_video.db');
-  return path.join(repoRoot(), 'output', 'semantic_video.db');
+  const out = envVar('SEMANTIC_VAULT_OUTPUT');
+  if (out) return path.resolve(out, 'semantic_vault.db');
+  return path.join(repoRoot(), 'output', 'semantic_vault.db');
 }
 
 export function dbExists(): boolean {
@@ -55,7 +55,7 @@ export function dbExists(): boolean {
 
 /** 产物目录（缩略图/缓存）；默认与库文件同目录。 */
 export function outputDir(): string {
-  const out = envVar('SEMANTIC_VIDEO_OUTPUT');
+  const out = envVar('SEMANTIC_VAULT_OUTPUT');
   if (out) return path.resolve(out);
   return path.dirname(dbFile());
 }
@@ -76,12 +76,12 @@ export function resolveStoredPath(stored: string): string {
 }
 
 export function ffmpegBin(): string {
-  return envVar('SEMANTIC_VIDEO_FFMPEG') || 'ffmpeg';
+  return envVar('SEMANTIC_VAULT_FFMPEG') || 'ffmpeg';
 }
 
 /** 预览切片的最大宽度（px）；0 表示保持源分辨率。 */
 export function clipMaxWidth(): number {
-  const raw = Number(envVar('SEMANTIC_VIDEO_CLIP_WIDTH') ?? 1280);
+  const raw = Number(envVar('SEMANTIC_VAULT_CLIP_WIDTH') ?? 1280);
   return Number.isFinite(raw) && raw > 0 ? Math.floor(raw) : 0;
 }
 
@@ -105,19 +105,19 @@ function findOnPath(name: string): string | null {
  * 从 IDE/桌面启动 web 时 PATH 往往没有 conda 环境，这一步能省掉手工配置。
  */
 export function pythonCliBin(): string {
-  const explicit = envVar('SEMANTIC_VIDEO_BIN');
+  const explicit = envVar('SEMANTIC_VAULT_BIN');
   if (explicit) return explicit;
 
-  const onPath = findOnPath('semantic-video');
+  const onPath = findOnPath('semantic-vault');
   if (onPath) return onPath;
 
   const candidates = [
-    path.join(repoRoot(), '.venv', 'bin', 'semantic-video'),
+    path.join(repoRoot(), '.venv', 'bin', 'semantic-vault'),
     process.env.CONDA_PREFIX
-      ? path.join(process.env.CONDA_PREFIX, 'bin', 'semantic-video')
+      ? path.join(process.env.CONDA_PREFIX, 'bin', 'semantic-vault')
       : '',
-    path.join(os.homedir(), 'miniconda3', 'envs', 'semantic', 'bin', 'semantic-video'),
-    path.join(os.homedir(), 'anaconda3', 'envs', 'semantic', 'bin', 'semantic-video'),
+    path.join(os.homedir(), 'miniconda3', 'envs', 'semantic', 'bin', 'semantic-vault'),
+    path.join(os.homedir(), 'anaconda3', 'envs', 'semantic', 'bin', 'semantic-vault'),
   ].filter(Boolean);
   for (const candidate of candidates) {
     try {
@@ -127,5 +127,5 @@ export function pythonCliBin(): string {
       /* 继续找 */
     }
   }
-  return 'semantic-video';
+  return 'semantic-vault';
 }

@@ -1,11 +1,11 @@
 """DSP 事实对结构候选的裁决(只否决, 不产生标签)。"""
 
-from semantic_video.evidence import (
+from semantic_vault.evidence import (
     StructureFacts,
     denial,
     structure_blocker,
 )
-from semantic_video.models import UnitFeatures
+from semantic_vault.models import UnitFeatures
 
 
 def _facts(**kwargs) -> StructureFacts:

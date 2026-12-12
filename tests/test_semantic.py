@@ -1,6 +1,6 @@
-from semantic_video.config import SemanticConfig
-from semantic_video.models import MediaUnit, UnitFeatures
-from semantic_video.semantic import classify
+from semantic_vault.config import SemanticConfig
+from semantic_vault.models import MediaUnit, UnitFeatures
+from semantic_vault.semantic import classify
 
 
 def _feat(**kw):

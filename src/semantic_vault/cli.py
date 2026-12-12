@@ -21,7 +21,7 @@ from . import search as searchmod
 from .config import Config, embedding_key
 from .models import KIND_AUDIO, KIND_IMAGE, KIND_LABELS, KIND_VIDEO, MediaUnit
 
-log = logging.getLogger("semantic_video")
+log = logging.getLogger("semantic_vault")
 
 _COMMANDS = {
     "analyze", "detect", "list", "units", "scenes", "tags", "export", "extract",
@@ -48,7 +48,7 @@ def _expand(paths: list[str]) -> list[str]:
 
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
-        prog="semantic-video",
+        prog="semantic-vault",
         description=(
             "媒体资产语义化: 视频切片、音频切段、图片解析, 统一标签与检索"
             "(源文件保持原位, 不移动/复制)。"
@@ -293,7 +293,7 @@ def _cmd_analyze(args: argparse.Namespace, cfg: Config) -> int:
     inputs = _resolve_db_refs(cfg, _expand(args.inputs))
     if not inputs:
         print(
-            "未找到输入媒体, 用法: semantic-video analyze <视频/音频/图片 / 目录 / 库内 id>",
+            "未找到输入媒体, 用法: semantic-vault analyze <视频/音频/图片 / 目录 / 库内 id>",
             file=sys.stderr,
         )
         return 1
@@ -338,7 +338,7 @@ def _cmd_detect(args: argparse.Namespace, cfg: Config) -> int:
 
     inputs = _expand(args.inputs)
     if not inputs:
-        print("未找到输入视频, 用法: semantic-video detect <视频文件或目录>", file=sys.stderr)
+        print("未找到输入视频, 用法: semantic-vault detect <视频文件或目录>", file=sys.stderr)
         return 1
     for p in inputs:
         kind = media.kind_for(p)
@@ -398,7 +398,7 @@ def _cmd_list(args: argparse.Namespace, cfg: Config) -> int:
     with dbmod.Database(dbmod.db_path(cfg)) as db:
         assets = db.list_assets(tag=args.tag, kind=args.kind)
     if not assets:
-        print("数据库暂无资产, 先用 semantic-video analyze <文件或目录> 入库")
+        print("数据库暂无资产, 先用 semantic-vault analyze <文件或目录> 入库")
         return 0
     print(f"{'id':>4}  {'类型':>4}  {'单元数':>5}  {'时长':>8}  {'规格':>11}  名称")
     for a in assets:
@@ -415,7 +415,7 @@ def _cmd_list(args: argparse.Namespace, cfg: Config) -> int:
 
 
 def _cmd_units(args: argparse.Namespace, cfg: Config) -> int:
-    ref = _require_inputs(args, "semantic-video units <资产 id 或路径> [--tag 标签]")
+    ref = _require_inputs(args, "semantic-vault units <资产 id 或路径> [--tag 标签]")
     if ref is None:
         return 1
     with dbmod.Database(dbmod.db_path(cfg)) as db:
@@ -519,7 +519,7 @@ def _cmd_tags(args: argparse.Namespace, cfg: Config) -> int:
 
 def _cmd_export(args: argparse.Namespace, cfg: Config) -> int:
     ref = _require_inputs(
-        args, "semantic-video export <资产 id 或路径> [--format csv|json] [--out 路径]"
+        args, "semantic-vault export <资产 id 或路径> [--format csv|json] [--out 路径]"
     )
     if ref is None:
         return 1
@@ -548,7 +548,7 @@ def _cmd_search(args: argparse.Namespace, cfg: Config) -> int:
     query = " ".join(args.inputs).strip()
     if not query and not args.audio_text and not (args.tag or args.kind or _has_extra_filters(args)):
         print(
-            "用法: semantic-video search <关键词...> [--tag 标签] [--kind audio] "
+            "用法: semantic-vault search <关键词...> [--tag 标签] [--kind audio] "
             "[--audio-text 描述] [--limit N]",
             file=sys.stderr,
         )
@@ -658,7 +658,7 @@ def _cmd_scan_ads(args: argparse.Namespace, cfg: Config) -> int:
         ]
         if not asset_ids:
             print(
-                "没有可扫描的视频资产, 用法: semantic-video scan-ads [资产 id 或路径]",
+                "没有可扫描的视频资产, 用法: semantic-vault scan-ads [资产 id 或路径]",
                 file=sys.stderr,
             )
             return 1
@@ -741,7 +741,7 @@ def _cmd_events(args: argparse.Namespace, cfg: Config) -> int:
                 return 1
         rows = eventsmod.list_events(db, asset_id=asset_id, status=args.status)
     if not rows:
-        print("暂无广告事件, 先跑 semantic-video scan-ads")
+        print("暂无广告事件, 先跑 semantic-vault scan-ads")
         return 0
     print(f"共 {len(rows)} 个事件")
     for e in rows:
@@ -1569,7 +1569,7 @@ def _cmd_audio_encode(args: argparse.Namespace, cfg: Config) -> int:
             return 1
     if not texts:
         print(
-            "用法: semantic-video audio-encode --text 文本 [...] "
+            "用法: semantic-vault audio-encode --text 文本 [...] "
             "或 --texts-file 文件 [--out 路径]",
             file=sys.stderr,
         )
@@ -1638,7 +1638,7 @@ def _cmd_organize(args: argparse.Namespace, cfg: Config) -> int:
         counts = plan_obj.counts()
         print("\n完成: " + " ".join(f"{k}={v}" for k, v in sorted(counts.items())))
         print(f"manifest: {manifest}")
-        print(f"回滚: semantic-video organize --rollback {manifest}")
+        print(f"回滚: semantic-vault organize --rollback {manifest}")
     failed = plan_obj.counts().get("failed", 0)
     return 1 if failed else 0
 
@@ -1672,7 +1672,7 @@ def _cmd_label(args: argparse.Namespace, cfg: Config) -> int:
 
     if len(args.inputs) < 2:
         print(
-            "用法: semantic-video label <事件 id> <detected|needs_review|confirmed|rejected> "
+            "用法: semantic-vault label <事件 id> <detected|needs_review|confirmed|rejected> "
             "[--note 说明]",
             file=sys.stderr,
         )
@@ -1696,7 +1696,7 @@ def _cmd_delete(args: argparse.Namespace, cfg: Config) -> int:
     """删除已入库资产的记录与产物; 支持 id / 路径 / 文件名 / 目录(递归匹配)。"""
     if not args.inputs:
         print(
-            "缺少参数, 用法: semantic-video delete <资产 id | 文件路径 | 目录> "
+            "缺少参数, 用法: semantic-vault delete <资产 id | 文件路径 | 目录> "
             "[--dry-run] [--yes]",
             file=sys.stderr,
         )
@@ -1773,7 +1773,7 @@ def _extract_ext(cfg: Config, asset: dict) -> str:
 
 
 def _cmd_extract(args: argparse.Namespace, cfg: Config) -> int:
-    ref = _require_inputs(args, "semantic-video extract <资产 id 或路径>")
+    ref = _require_inputs(args, "semantic-vault extract <资产 id 或路径>")
     if ref is None:
         return 1
     ffmpeg = shutil.which(cfg.output.ffmpeg)
@@ -1801,5 +1801,5 @@ def _cmd_extract(args: argparse.Namespace, cfg: Config) -> int:
     return 0
 
 
-if __name__ == "__main__":  # python -m semantic_video.cli ...
+if __name__ == "__main__":  # python -m semantic_vault.cli ...
     raise SystemExit(main())

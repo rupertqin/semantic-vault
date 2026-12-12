@@ -44,7 +44,7 @@ export const GET: APIRoute = async ({ params, request }) => {
     const result = await ensureClipAudio(unit, source);
     if (!result.file) {
       if (result.reason === 'no_ffmpeg') {
-        return jsonError(415, '未找到 ffmpeg，无法抽取音轨', '安装 ffmpeg 或设置 SEMANTIC_VIDEO_FFMPEG。');
+        return jsonError(415, '未找到 ffmpeg，无法抽取音轨', '安装 ffmpeg 或设置 SEMANTIC_VAULT_FFMPEG。');
       }
       return jsonError(500, '抽取音轨失败', '可以改用视频播放器直接试听画面与声音。');
     }

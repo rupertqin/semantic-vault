@@ -8,10 +8,10 @@
 """
 import numpy as np
 
-from semantic_video import caption
-from semantic_video.caption import _is_degenerate
-from semantic_video.config import CaptionConfig
-from semantic_video.models import MediaUnit
+from semantic_vault import caption
+from semantic_vault.caption import _is_degenerate
+from semantic_vault.config import CaptionConfig
+from semantic_vault.models import MediaUnit
 
 OK_TEXT = (
     "场景：昏暗的室内\n人物：一个黑发男子\n动作：坐着沉思\n"

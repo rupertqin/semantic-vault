@@ -1,7 +1,7 @@
 """中文词汇检索(重叠双字 + FTS5 + 同义词 + 单字兜底)测试。"""
-from semantic_video import search
-from semantic_video.db import Database
-from semantic_video.models import (
+from semantic_vault import search
+from semantic_vault.db import Database
+from semantic_vault.models import (
     AssetInfo, MediaUnit, UnitFeatures, UnitResult, UnitTags, tag_hits,
 )
 

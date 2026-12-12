@@ -1,8 +1,8 @@
 """画面事实 + 判定列: 建表/迁移/写入/重判查询/覆盖率。"""
 import sqlite3
 
-from semantic_video.db import _UNIT_SET_COLUMNS, _unit_values, Database
-from semantic_video.models import (
+from semantic_vault.db import _UNIT_SET_COLUMNS, _unit_values, Database
+from semantic_vault.models import (
     AssetInfo, MediaUnit, TagHit, UnitFeatures, UnitResult, UnitTags, tag_hits,
 )
 

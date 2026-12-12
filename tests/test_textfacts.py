@@ -1,6 +1,6 @@
 """画面文字事实: 行数 / 逐帧行框 JSON 契约, 以及 OCR 失败降级。
 
-字幕带、文字卡、广告、文字量都是 :mod:`semantic_video.screen` 在同一份行框上的判定
+字幕带、文字卡、广告、文字量都是 :mod:`semantic_vault.screen` 在同一份行框上的判定
 (见 test_screen.py), 这里只断言事实本身的契约。
 """
 import json
@@ -8,9 +8,9 @@ import json
 import numpy as np
 import pytest
 
-from semantic_video import ocr as ocrmod
-from semantic_video import textfacts
-from semantic_video.config import OcrConfig
+from semantic_vault import ocr as ocrmod
+from semantic_vault import textfacts
+from semantic_vault.config import OcrConfig
 
 
 def _frames(n=3, w=320, h=180):

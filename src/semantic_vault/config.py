@@ -883,7 +883,7 @@ class SearchConfig:
     """中文词汇检索(无 jieba): 重叠双字索引 + FTS5。
 
     这是词汇检索, 不是语义检索; 索引由 db 层在写入切片时自动同步,
-    ``semantic-video reindex-search`` 可全量重建。
+    ``semantic-vault reindex-search`` 可全量重建。
     """
 
     enabled: bool = True
@@ -904,7 +904,7 @@ class OutputConfig:
 
 @dataclass
 class DatabaseConfig:
-    path: Optional[str] = None     # None -> output.dir/semantic_video.db
+    path: Optional[str] = None     # None -> output.dir/semantic_vault.db
 
 
 @dataclass

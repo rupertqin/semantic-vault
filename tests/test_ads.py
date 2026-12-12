@@ -1,5 +1,5 @@
 """广告候选打分与区间聚合测试(纯逻辑, 不依赖 OCR/ffmpeg)。"""
-from semantic_video import ads
+from semantic_vault import ads
 
 
 def test_match_text_strong_keywords():

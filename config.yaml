@@ -1,5 +1,5 @@
-# semantic-video 配置(针对黑白慢电影/长镜头调优)
-# 用法: semantic-video analyze <视频> -c config.yaml
+# semantic-vault 配置(针对黑白慢电影/长镜头调优)
+# 用法: semantic-vault analyze <视频> -c config.yaml
 
 detection:
   method: adaptive
@@ -57,7 +57,7 @@ audio:
   #
   # 标签**按维度独立排名**(维度之间不抢 top_k 名额), 维度名同时写进 tags.category:
   #   用途 / 来源 / 事件 / 乐器 / 风格 / 质感 / 节奏 / 结构 / 情绪 / 人声特征
-  # 默认词库(每个标签 2 条英文提示词)在 src/semantic_video/config.py 的
+  # 默认词库(每个标签 2 条英文提示词)在 src/semantic_vault/config.py 的
   # DEFAULT_CLAP_LABELS; 一般不用在这里重写。**若写了 labels, 是整体替换默认词库**
   # (不是合并), 所以增删个别标签时请把整份维度表抄过来再改。
   clap:
@@ -88,7 +88,7 @@ audio:
     # (风格/质感/节奏/结构) top_k=1。**各维度的 min_score 不能统一**: 实测 top1 相似度
     # 中位数差得很远(来源 0.13 / 质感 0.19 / 乐器 0.31 / 风格 0.33), 一个全局门槛必然
     # 让某些维度恒空、某些恒满。下面这组是在 97 条真实素材上测出的值(覆盖率约 1/5~1/2),
-    # 换曲库后用 `semantic-video audio-role --dry-run` 看分布重调:
+    # 换曲库后用 `semantic-vault audio-role --dry-run` 看分布重调:
     #   某维度 0 条 = 门槛过高或缺词; 每条素材都命中同一个词 = 门槛过低。
     dimensions:
       用途:     {top_k: 2, min_score: 0.28, min_margin: 0.02}
@@ -167,7 +167,7 @@ ocr:
 
 # 画面判定(广告 / 文字卡 / 文字量 / 贴底字幕带): 与上面的事实一起写进 units,
 # 生成侧只读结论, 不再有自己的关键词表与阈值。改词表/阈值就把 version +1,
-# 库里旧版本自动视为过期, 用 `semantic-video ocr-facts` 重判(有行框的零 OCR)。
+# 库里旧版本自动视为过期, 用 `semantic-vault ocr-facts` 重判(有行框的零 OCR)。
 screen:
   # v2(2026-12-06): text_card 不再单凭 content='title_card' —— 那个分类把 624 条实拍镜头
   # 也标成字卡(OCR 一行字都没有), 现在必须 text_lines>0 才采信。改口径必须 +1 并跑
@@ -235,7 +235,7 @@ subshot:
   min_sub_length: 8.0         # 合并短于此秒数的子镜头
 
 # 切片语义(Qwen2.5-VL 一次生成 描述+情绪+景别+内容; 需 pip install mlx-vlm; 未装则自动跳过)
-# 词表与引导语是**唯一来源**在 src/semantic_video/config.py:
+# 词表与引导语是**唯一来源**在 src/semantic_vault/config.py:
 #   MOOD_LABELS / SHOT_SCALE_LABELS -> build_caption_prompt()
 # 改词表请改常量, 不要在这里覆盖 prompt(否则 prompt 与解析器/标签字典会漂移)。
 caption:

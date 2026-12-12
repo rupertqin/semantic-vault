@@ -596,9 +596,9 @@ export function startJob(spec: JobSpec): JobView {
     if (persistTimer) clearTimeout(persistTimer);
     job.status = 'failed';
     job.finishedAt = now();
-    job.message = spawnError.code === 'ENOENT' ? '找不到 semantic-video 命令' : error.message;
+    job.message = spawnError.code === 'ENOENT' ? '找不到 semantic-vault 命令' : error.message;
     job.errorHint = spawnError.code === 'ENOENT'
-      ? '用 SEMANTIC_VIDEO_BIN 指向 conda 环境里的 semantic-video，或把该环境加入 PATH。'
+      ? '用 SEMANTIC_VAULT_BIN 指向 conda 环境里的 semantic-vault，或把该环境加入 PATH。'
       : undefined;
     writeJob(job);
   });
@@ -689,7 +689,7 @@ function runOnce(args: string[], timeoutMs = 120000): Promise<{ code: number | n
     child.stderr?.on('data', (chunk) => { output += chunk.toString('utf8'); });
     child.on('error', (error) => {
       clearTimeout(timer);
-      reject(new JobError(501, '无法执行 semantic-video', error.message));
+      reject(new JobError(501, '无法执行 semantic-vault', error.message));
     });
     child.on('close', (code) => {
       clearTimeout(timer);

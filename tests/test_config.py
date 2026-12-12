@@ -1,4 +1,4 @@
-from semantic_video.config import Config
+from semantic_vault.config import Config
 
 
 def test_defaults():
@@ -67,11 +67,11 @@ def test_nested_sections_ignore_unknown():
 
 def test_caption_prompt_and_tag_dict_share_one_vocab():
     """prompt / 解析器 / 标签字典必须同源, 否则加词只改一处会漂移。"""
-    from semantic_video.config import (
+    from semantic_vault.config import (
         CROWD_LABELS, ERA_LABELS, MOOD_LABELS, OBJECT_LABELS, SHOT_SCALE_LABELS,
         USE_LABELS, build_caption_prompt,
     )
-    from semantic_video.db import DEFAULT_TAGS
+    from semantic_vault.db import DEFAULT_TAGS
 
     prompt = build_caption_prompt()
     assert all(m in prompt for m in MOOD_LABELS)
@@ -112,7 +112,7 @@ def test_caption_prompt_and_tag_dict_share_one_vocab():
 
 def test_caption_fields_are_single_source():
     """13 字段的集合与顺序只由 CAPTION_FIELDS 定义, prompt/解析/双轴都从它派生。"""
-    from semantic_video.config import (
+    from semantic_vault.config import (
         AROUSAL_LABELS, AROUSAL_VALUES, CAPTION_FIELDS, DESCRIPTION_FIELDS,
         VALENCE_LABELS, VALENCE_VALUES, build_caption_prompt,
     )
@@ -134,7 +134,7 @@ def test_caption_fields_are_single_source():
 
 def test_caption_prompt_variants_only_differ_in_examples():
     """A/B 三变体字段集合与顺序完全一致, 差异只能在示例段。"""
-    from semantic_video.config import (
+    from semantic_vault.config import (
         CAPTION_FIELDS, CAPTION_PROMPT_VARIANTS, caption_example_block,
         caption_example_values, caption_requirements_block,
         build_caption_prompt, build_caption_prompt_variant,
@@ -160,7 +160,7 @@ def test_caption_prompt_variants_only_differ_in_examples():
         assert set(values) == set(CAPTION_FIELDS)
 
     # 均衡示例: 封闭词表字段的取值必须在词表内, 且不与基线高频词重合
-    from semantic_video.config import (
+    from semantic_vault.config import (
         AROUSAL_LABELS, CROWD_LABELS, ERA_LABELS, MOOD_LABELS, OBJECT_LABELS,
         SHOT_SCALE_LABELS, USE_LABELS, VALENCE_LABELS,
     )
@@ -197,7 +197,7 @@ def test_ocr_video_facts_config():
 
 def test_caption_prompt_variant_is_config_driven():
     """生产引导语变体由 CaptionConfig.prompt_variant 决定(换 prompt 必须整库重跑)。"""
-    from semantic_video.config import CaptionConfig, build_caption_prompt
+    from semantic_vault.config import CaptionConfig, build_caption_prompt
 
     cfg = CaptionConfig()
     assert cfg.prompt_variant == "base"

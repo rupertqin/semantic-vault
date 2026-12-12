@@ -1,10 +1,10 @@
 import numpy as np
 import pytest
 
-from semantic_video import features
-from semantic_video.config import SamplingConfig
-from semantic_video.features import _frame_diff_mean, is_grayscale
-from semantic_video.models import MediaUnit
+from semantic_vault import features
+from semantic_vault.config import SamplingConfig
+from semantic_vault.features import _frame_diff_mean, is_grayscale
+from semantic_vault.models import MediaUnit
 
 
 def _gray(w=64, h=64, val=128):

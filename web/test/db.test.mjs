@@ -6,9 +6,9 @@ import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sv-web-test-'));
-const dbFile = path.join(dir, 'semantic_video.db');
-process.env.SEMANTIC_VIDEO_DB = dbFile;
-process.env.SEMANTIC_VIDEO_OUTPUT = dir;
+const dbFile = path.join(dir, 'semantic_vault.db');
+process.env.SEMANTIC_VAULT_DB = dbFile;
+process.env.SEMANTIC_VAULT_OUTPUT = dir;
 
 const { makeTestDb } = await import('./fixtures.mjs');
 makeTestDb(dbFile);
@@ -31,7 +31,7 @@ const { closeDb } = await import('../src/lib/db.ts');
 
 test.after(() => {
   closeDb();
-  for (const name of ['semantic_video.db', 'semantic_video.db-wal', 'semantic_video.db-shm']) {
+  for (const name of ['semantic_vault.db', 'semantic_vault.db-wal', 'semantic_vault.db-shm']) {
     try {
       fs.rmSync(path.join(dir, name), { force: true });
     } catch {

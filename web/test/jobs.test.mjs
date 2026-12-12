@@ -6,9 +6,9 @@ import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sv-jobs-test-'));
-const dbFile = path.join(dir, 'semantic_video.db');
-process.env.SEMANTIC_VIDEO_DB = dbFile;
-process.env.SEMANTIC_VIDEO_OUTPUT = dir;
+const dbFile = path.join(dir, 'semantic_vault.db');
+process.env.SEMANTIC_VAULT_DB = dbFile;
+process.env.SEMANTIC_VAULT_OUTPUT = dir;
 
 const { makeTestDb } = await import('./fixtures.mjs');
 makeTestDb(dbFile);
@@ -19,7 +19,7 @@ const { closeDb } = await import('../src/lib/db.ts');
 
 test.after(() => {
   closeDb();
-  for (const name of ['semantic_video.db', 'semantic_video.db-wal', 'semantic_video.db-shm']) {
+  for (const name of ['semantic_vault.db', 'semantic_vault.db-wal', 'semantic_vault.db-shm']) {
     try {
       fs.rmSync(path.join(dir, name), { force: true });
     } catch {
@@ -35,9 +35,9 @@ test.after(() => {
 
 test('ProgressTracker：批量 analyze 的文件与单元进度合并成总百分比', () => {
   const tracker = new ProgressTracker();
-  tracker.observe('INFO semantic_video.cli: ===== [2/4] b.mp4 =====');
+  tracker.observe('INFO semantic_vault.cli: ===== [2/4] b.mp4 =====');
   assert.equal(tracker.progress.percent, 25);
-  tracker.observe('INFO semantic_video.pipeline: 单元 50/100 (50%) 已用 0:10');
+  tracker.observe('INFO semantic_vault.pipeline: 单元 50/100 (50%) 已用 0:10');
   // (1/4 + 0.5/4) * 100 = 37.5，取整交给 UI
   assert.equal(tracker.progress.percent, 37.5);
   assert.equal(tracker.progress.label, '单元 50/100');
@@ -45,19 +45,19 @@ test('ProgressTracker：批量 analyze 的文件与单元进度合并成总百�
 
 test('ProgressTracker：单文件时直接用单元百分比', () => {
   const tracker = new ProgressTracker();
-  tracker.observe('INFO semantic_video.pipeline: 单元 10/40 (25%) 已用 0:01');
+  tracker.observe('INFO semantic_vault.pipeline: 单元 10/40 (25%) 已用 0:01');
   assert.equal(tracker.progress.percent, 25);
 });
 
 test('ProgressTracker：补描述 / 回填 / 缩略图 / 产物', () => {
   const tracker = new ProgressTracker();
-  tracker.observe('INFO semantic_video.cli: 补描述 10/50 (20%) 已用 0:02, 预计还需 0:08');
+  tracker.observe('INFO semantic_vault.cli: 补描述 10/50 (20%) 已用 0:02, 预计还需 0:08');
   assert.equal(tracker.progress.percent, 20);
 
-  tracker.observe('INFO semantic_video.backfill: 回填 a.mp4: 3/6 (2 条已写)');
+  tracker.observe('INFO semantic_vault.backfill: 回填 a.mp4: 3/6 (2 条已写)');
   assert.equal(tracker.progress.percent, 50);
 
-  tracker.observe('INFO semantic_video.gallery: 缩略图进度: 200');
+  tracker.observe('INFO semantic_vault.gallery: 缩略图进度: 200');
   assert.equal(tracker.progress.done, 200);
   assert.equal(tracker.progress.percent, null);
 

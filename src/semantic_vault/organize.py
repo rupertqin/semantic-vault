@@ -31,7 +31,7 @@ from .models import KIND_AUDIO
 
 log = logging.getLogger(__name__)
 
-MANIFEST_SCHEMA = "semantic-video/reorg@1"
+MANIFEST_SCHEMA = "semantic-vault/reorg@1"
 BROKEN_DIR = "_broken"
 SIDECAR_SUFFIXES = (".ghd",)      # 下载器的分段残留, 跟着主文件一起搬
 

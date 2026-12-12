@@ -1,10 +1,10 @@
 """画面文字事实: 采样帧 OCR → 行数 / 逐帧行框(JSON)。
 
 **只产事实, 不做判定**。广告命中、文字卡、文字量、贴底字幕带全部由
-:mod:`semantic_video.screen` 在同一份行框上判, 这里只负责把画面读成「有哪些行、
+:mod:`semantic_vault.screen` 在同一份行框上判, 这里只负责把画面读成「有哪些行、
 每行在哪」——判定与事实分开, 换阈值/词表才能零 OCR 重判。
 
-``ocr_frames`` 契约(:mod:`semantic_video.screen` 消费)::
+``ocr_frames`` 契约(:mod:`semantic_vault.screen` 消费)::
 
     {"v": 1, "frames": [
         {"t": 6731.73,

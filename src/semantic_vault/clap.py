@@ -3,7 +3,7 @@
 - 用 ``transformers`` 的 ``ClapModel``(默认 ``laion/clap-htsat-unfused``);
 - 未安装 torch/transformers 时 :func:`load_model` 返回 None, 调用方自动降级为纯 DSP;
 - 候选标签来自 ``config.audio.clap.labels``, **按维度独立排名**
-  (见 :func:`semantic_video.config.clap_dimensions`): 维度之间不抢 ``top_k`` 名额,
+  (见 :func:`semantic_vault.config.clap_dimensions`): 维度之间不抢 ``top_k`` 名额,
   每个维度有自己的 ``top_k / min_score / min_margin``, 维度名写进 ``tags.category``;
 - 音频向量存 ``embeddings``(float32 BLOB), 用于「文字找音频」的全量余弦检索。
 
@@ -17,7 +17,7 @@ margin/confidence; ``uncertain`` 只是"前两名太近"的标记, 不是概率�
 
 "分差太小"的命中会被进一步求证, 三条旁证都不新增模型:
 - **措辞一致性**(本模块): 维度内所有英文措辞是否都指向同一个标签;
-- **DSP 结构事实**(:mod:`semantic_video.evidence`): 实测淡入/淡出/静音能否决
+- **DSP 结构事实**(:mod:`semantic_vault.evidence`): 实测淡入/淡出/静音能否决
   物理上不成立的结构候选;
 - **多窗口投票**(本模块): 长素材切多窗分别打标, 全局维度要求多数窗口都出现,
   局部维度(事件/结构)只要求出现一次。三条旁证都只做"确认/否决", 不产生标签。
@@ -252,7 +252,7 @@ def _run_audio(pack: ClapPack, waveform: np.ndarray) -> np.ndarray:
 def _blocked_mask(rows: _DimRows, block: Any) -> Optional[np.ndarray]:
     """跑一遍否决规则, 返回被否掉的标签掩码(没有任何否决时返回 None)。
 
-    否决只来自**可测量的事实**(见 :mod:`semantic_video.evidence`), 用于剔掉物理上
+    否决只来自**可测量的事实**(见 :mod:`semantic_vault.evidence`), 用于剔掉物理上
     不成立的候选(例如实测淡入 0.06s 却说"渐入"), 不参与产生标签。
     """
     if block is None:
@@ -511,7 +511,7 @@ def search_units(
     if not rows:
         log.warning(
             "库里没有口径 %s 的音频向量: 换过窗口策略后需要重算"
-            "(semantic-video retag --refresh-embeddings)",
+            "(semantic-vault retag --refresh-embeddings)",
             embedding_key(cfg),
         )
         return []

@@ -19,7 +19,7 @@ from typing import Any, Optional
 from . import role as rolemod
 from .db import Database
 
-CATALOG_SCHEMA = "semantic-video/catalog@1"
+CATALOG_SCHEMA = "semantic-vault/catalog@1"
 
 # loopable 的启发式判据(写进输出, 便于复核)
 LOOPABLE_RULE = "duration>=5 and silence_ratio<=0.05 and fade_in<=0.2 and fade_out<=0.2"

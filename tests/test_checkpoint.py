@@ -4,9 +4,9 @@ from __future__ import annotations
 import json
 import os
 
-from semantic_video import pipeline
-from semantic_video.config import Config
-from semantic_video.models import (
+from semantic_vault import pipeline
+from semantic_vault.config import Config
+from semantic_vault.models import (
     MediaUnit, TagHit, UnitFeatures, UnitResult, UnitTags,
 )
 

@@ -5,8 +5,8 @@ import wave
 import numpy as np
 import pytest
 
-from semantic_video import audio
-from semantic_video.config import AudioDspConfig, AudioSegmentConfig
+from semantic_vault import audio
+from semantic_vault.config import AudioDspConfig, AudioSegmentConfig
 
 pytestmark = pytest.mark.skipif(
     shutil.which("ffmpeg") is None, reason="音频切段需要系统 ffmpeg"

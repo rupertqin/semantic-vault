@@ -1,8 +1,8 @@
 /**
  * node:sqlite 连接单例。
  *
- * 只连库、不建表：schema 与迁移归 Python 侧（semantic_video.db）所有，
- * 这里多写一句 DDL 都可能与 `semantic-video analyze` 的迁移逻辑打架。
+ * 只连库、不建表：schema 与迁移归 Python 侧（semantic_vault.db）所有，
+ * 这里多写一句 DDL 都可能与 `semantic-vault analyze` 的迁移逻辑打架。
  */
 import fs from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';

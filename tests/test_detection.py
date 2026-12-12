@@ -1,10 +1,10 @@
-from semantic_video.config import DetectionConfig
-from semantic_video.detection import (
+from semantic_vault.config import DetectionConfig
+from semantic_vault.detection import (
     _build_detector,
     _video_duration_seconds,
     merge_short_scenes,
 )
-from semantic_video.models import MediaUnit
+from semantic_vault.models import MediaUnit
 
 
 class _FakeVideo:

@@ -25,7 +25,7 @@ def probe_video(path: str) -> tuple[AssetInfo, cv2.VideoCapture]:
         raise FileNotFoundError(
             f"文件不存在: {path}\n"
             "提示: 路径里的 & 、空格、括号、全角标点需要整体加引号; "
-            "建议直接用通配符让它自己展开, 例如: semantic-video analyze ~/Downloads/关键字*.mkv"
+            "建议直接用通配符让它自己展开, 例如: semantic-vault analyze ~/Downloads/关键字*.mkv"
         )
     cap = cv2.VideoCapture(path)
     if not cap.isOpened():

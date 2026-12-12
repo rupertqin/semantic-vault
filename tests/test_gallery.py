@@ -6,10 +6,10 @@ import re
 import cv2
 import numpy as np
 
-from semantic_video import gallery
-from semantic_video.config import Config
-from semantic_video.db import Database
-from semantic_video.models import (
+from semantic_vault import gallery
+from semantic_vault.config import Config
+from semantic_vault.db import Database
+from semantic_vault.models import (
     AssetInfo, MediaUnit, UnitFeatures, UnitResult, UnitTags, tag_hits,
 )
 
@@ -87,8 +87,8 @@ def test_build_gallery_embeds_data(tmp_path):
 
 
 def test_gallery_marks_ad_scenes(tmp_path):
-    from semantic_video import events
-    from semantic_video.ads import AdCandidate
+    from semantic_vault import events
+    from semantic_vault.ads import AdCandidate
 
     cfg, db, vid = _setup(tmp_path)
     events.save_candidates(

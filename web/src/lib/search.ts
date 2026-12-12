@@ -1,5 +1,5 @@
 /**
- * 词汇检索（与 Python 侧 src/semantic_video/search.py 同口径）。
+ * 词汇检索（与 Python 侧 src/semantic_vault/search.py 同口径）。
  *
  * 入库时 Python 已把中文切成「重叠双字」写进 units_fts，所以查询侧只需要
  * 用同样的切法构造 MATCH 表达式；单字切不出双字，交给 LIKE 兜底。

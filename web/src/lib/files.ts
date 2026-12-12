@@ -51,7 +51,7 @@ const IMAGE_EXTS = new Set([
   '.bmp', '.tif', '.tiff', '.gif',
 ]);
 
-/** 与 `src/semantic_video/media.py` 的扩展名表保持一致；不认识的返回 null。 */
+/** 与 `src/semantic_vault/media.py` 的扩展名表保持一致；不认识的返回 null。 */
 export function mediaKind(name: string): FsKind | null {
   const ext = path.extname(name).toLowerCase();
   if (VIDEO_EXTS.has(ext)) return 'video';

@@ -1,8 +1,8 @@
 """广告事件: 落库、clip 映射、派生标签、人工判定优先。"""
-from semantic_video import events
-from semantic_video.ads import AdCandidate, Evidence
-from semantic_video.db import Database
-from semantic_video.models import MediaUnit, UnitFeatures, UnitResult, UnitTags, AssetInfo
+from semantic_vault import events
+from semantic_vault.ads import AdCandidate, Evidence
+from semantic_vault.db import Database
+from semantic_vault.models import MediaUnit, UnitFeatures, UnitResult, UnitTags, AssetInfo
 
 
 def _scene(i, s, e):

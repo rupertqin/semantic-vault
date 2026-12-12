@@ -5,10 +5,10 @@ import pytest
 
 mlx_vlm = pytest.importorskip("mlx_vlm")
 
-from semantic_video import caption
-from semantic_video.caption import _generate, _nearest_sample, _parse
-from semantic_video.config import CaptionConfig
-from semantic_video.models import MediaUnit
+from semantic_vault import caption
+from semantic_vault.caption import _generate, _nearest_sample, _parse
+from semantic_vault.config import CaptionConfig
+from semantic_vault.models import MediaUnit
 
 
 class _FakeModel:
@@ -164,8 +164,8 @@ def _frame(val=0):
 
 def test_pick_simplified_none_word():
     """模型常把「无物件 / 无人」简写成「无」：按词表里以「无」开头的词归一"""
-    from semantic_video.caption import _pick
-    from semantic_video.config import CROWD_LABELS, OBJECT_LABELS
+    from semantic_vault.caption import _pick
+    from semantic_vault.config import CROWD_LABELS, OBJECT_LABELS
 
     assert _pick("无", OBJECT_LABELS) == "无物件"
     assert _pick("无", CROWD_LABELS) == "无人"
@@ -262,7 +262,7 @@ def _text(**kw) -> str:
 
 
 def test_parse_all_thirteen_fields():
-    from semantic_video.config import CAPTION_FIELDS
+    from semantic_vault.config import CAPTION_FIELDS
 
     r = _parse(_text())
     assert len(CAPTION_FIELDS) == 13
@@ -272,7 +272,7 @@ def test_parse_all_thirteen_fields():
 
 
 def test_parse_emotion_axes_map_labels_to_values():
-    from semantic_video.config import AROUSAL_VALUES, VALENCE_VALUES
+    from semantic_vault.config import AROUSAL_VALUES, VALENCE_VALUES
 
     r = _parse("效价：负面\n唤醒：高")
     assert r.valence == VALENCE_VALUES["负面"] == -1.0

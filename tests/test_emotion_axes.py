@@ -1,13 +1,13 @@
 """情绪双轴(ADR 0009): 词表->数值、units 列往返、缺值不清旧值、多帧证据。"""
-from semantic_video.caption import CaptionResult
-from semantic_video.config import (
+from semantic_vault.caption import CaptionResult
+from semantic_vault.config import (
     AROUSAL_LABELS, AROUSAL_VALUES, VALENCE_LABELS, VALENCE_VALUES, Config,
 )
-from semantic_video.db import Database
-from semantic_video.models import (
+from semantic_vault.db import Database
+from semantic_vault.models import (
     AssetInfo, MediaUnit, UnitFeatures, UnitResult, UnitTags,
 )
-from semantic_video.pipeline import _vlm_hits
+from semantic_vault.pipeline import _vlm_hits
 
 
 def test_axis_labels_map_to_ordered_values():
@@ -100,7 +100,7 @@ def test_vlm_tags_carry_category_for_new_dimensions():
 
 def test_multiframe_support_written_to_unit_tags(tmp_path):
     """多帧证据要真的落到 unit_tags.support_count/frame_count(不是只在内存里算)。"""
-    from semantic_video.models import TagHit
+    from semantic_vault.models import TagHit
 
     db = Database(str(tmp_path / "e3.db"))
     asset_id = db.upsert_asset(AssetInfo(path="/v/c.mp4", name="c.mp4"))

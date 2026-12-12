@@ -30,8 +30,8 @@ import numpy as np
 
 from . import role as rolemod
 
-EMBEDDING_SCHEMA = "semantic-video/audio-embeddings@1"
-TEXT_SCHEMA = "semantic-video/text-embeddings@1"
+EMBEDDING_SCHEMA = "semantic-vault/audio-embeddings@1"
+TEXT_SCHEMA = "semantic-vault/text-embeddings@1"
 NPZ_KEYS = ("unit_ids", "vectors")
 _EPS = 1e-10
 _UNIT_TOL = 1e-3        # 判断"是否已归一化"的容差

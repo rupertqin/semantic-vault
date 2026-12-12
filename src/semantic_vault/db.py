@@ -12,7 +12,7 @@
 单元保留主键(因此事件/人工标注天然跟随), 机器标签重建而 ``source='user'``
 的标签、人工描述原样保留。
 
-旧库(videos/scenes)在打开时由 :mod:`semantic_video.migrate` 自动迁移。
+旧库(videos/scenes)在打开时由 :mod:`semantic_vault.migrate` 自动迁移。
 """
 from __future__ import annotations
 
@@ -427,7 +427,7 @@ TagInput = Union[str, TagHit]
 
 def db_path(cfg: Config) -> str:
     """数据库文件路径: 优先 config 显式指定, 否则放在输出目录下。"""
-    return cfg.database.path or os.path.join(cfg.output.dir, "semantic_video.db")
+    return cfg.database.path or os.path.join(cfg.output.dir, "semantic_vault.db")
 
 
 def _now() -> str:

@@ -1,4 +1,4 @@
-from semantic_video.subshot import _merge_close, _split_times
+from semantic_vault.subshot import _merge_close, _split_times
 
 
 def test_split_times_accumulates_flux():

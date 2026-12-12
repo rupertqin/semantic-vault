@@ -7,7 +7,7 @@ import cv2
 import numpy as np
 import pytest
 
-from semantic_video import media
+from semantic_vault import media
 
 
 def _write_wav(path, seconds=1.0, sr=16000):

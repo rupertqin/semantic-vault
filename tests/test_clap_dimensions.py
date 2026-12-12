@@ -6,17 +6,17 @@
 import numpy as np
 import pytest
 
-from semantic_video import clap
-from semantic_video.config import (
+from semantic_vault import clap
+from semantic_vault.config import (
     DEFAULT_CLAP_DIMENSIONS,
     DEFAULT_CLAP_LABELS,
     ClapConfig,
     Config,
     clap_dimensions,
 )
-from semantic_video.db import Database
-from semantic_video.models import AssetInfo, MediaUnit, TagHit, UnitFeatures, UnitResult, UnitTags
-from semantic_video.pipeline import _audio_unit_tags
+from semantic_vault.db import Database
+from semantic_vault.models import AssetInfo, MediaUnit, TagHit, UnitFeatures, UnitResult, UnitTags
+from semantic_vault.pipeline import _audio_unit_tags
 
 _VEC = np.array([1.0, 0.0], dtype=np.float32)
 
@@ -267,7 +267,7 @@ def test_tag_category_persisted(tmp_path):
         if str(t["dimension_key"]).startswith("audio.")
     }
     categories = {str(t["name"]): t["category"] for t in rows if str(t["dimension_key"]).startswith("audio.")}
-    from semantic_video.config import dimension_key
+    from semantic_vault.config import dimension_key
 
     for dim, tags in DEFAULT_CLAP_LABELS.items():
         for name in tags:

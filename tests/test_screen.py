@@ -3,8 +3,8 @@ import json
 
 import pytest
 
-from semantic_video import ads, screen
-from semantic_video.config import ScreenConfig
+from semantic_vault import ads, screen
+from semantic_vault.config import ScreenConfig
 
 
 def _line(text="", x=0.1, y=0.1, w=0.4, h=0.06):

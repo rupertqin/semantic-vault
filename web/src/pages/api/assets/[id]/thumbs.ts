@@ -18,7 +18,7 @@ const running = new Set<number>();
  * 按需补缩略图。
  *
  * 缩略图生成属于 Python 侧（OpenCV 取帧 / 波形绘制），这里调
- * `semantic-video thumbs <id>`（命令行，不是 HTTP 服务）。
+ * `semantic-vault thumbs <id>`（命令行，不是 HTTP 服务）。
  * 4K 长片可能有几千个单元、耗时几分钟，所以**放到后台跑并立刻返回 202**，
  * 避免同步执行把整个 Node 事件循环堵死。
  */
@@ -49,10 +49,10 @@ export const POST: APIRoute = ({ params }) => {
     const code = (probe.error as NodeJS.ErrnoException).code;
     return json(
       {
-        error: code === 'ENOENT' ? '找不到 semantic-video 命令' : '无法执行 semantic-video',
+        error: code === 'ENOENT' ? '找不到 semantic-vault 命令' : '无法执行 semantic-vault',
         hint:
           code === 'ENOENT'
-            ? '用 SEMANTIC_VIDEO_BIN 指向 conda 环境里的可执行文件，或手动运行 semantic-video thumbs。'
+            ? '用 SEMANTIC_VAULT_BIN 指向 conda 环境里的可执行文件，或手动运行 semantic-vault thumbs。'
             : probe.error.message,
       },
       501,

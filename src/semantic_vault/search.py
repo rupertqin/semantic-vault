@@ -4,9 +4,9 @@
 所以入库前要把中文切成「重叠双字」(``夜晚森林`` -> ``夜晚 晚森 森林``),
 每个双字才是一个独立可检索 token; 英文/数字按分隔符切词。
 
-单字查询(如「雾」)切不出双字, 由 :mod:`semantic_video.db` 走 ``LIKE`` 兜底。
+单字查询(如「雾」)切不出双字, 由 :mod:`semantic_vault.db` 走 ``LIKE`` 兜底。
 
-注意: 这是**词汇检索**, 不是语义检索; 语义(向量)检索见 :mod:`semantic_video.clap`。
+注意: 这是**词汇检索**, 不是语义检索; 语义(向量)检索见 :mod:`semantic_vault.clap`。
 """
 from __future__ import annotations
 

@@ -6,7 +6,7 @@ import shutil
 
 import pytest
 
-from semantic_video import ads, ocr
+from semantic_vault import ads, ocr
 
 pytestmark = pytest.mark.skipif(
     shutil.which("swiftc") is None, reason="需要 Xcode 命令行工具(swiftc)才能编译 Vision OCR"

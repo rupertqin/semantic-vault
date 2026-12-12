@@ -68,7 +68,7 @@ VLM 的 `confidence` 保持 NULL，不制造伪概率。
 
 ### 5. 迁移
 
-`src/semantic_video/tagmigrate.py` 在 `Database.__init__` 链路里幂等执行：
+`src/semantic_vault/tagmigrate.py` 在 `Database.__init__` 链路里幂等执行：
 
 1. 用 sqlite backup API 落一份 `<db>.tagdim-<ts>.bak`。
 2. 按现有 `unit_tags` 的实际用法（unit → asset.kind）推断每个标签应属于哪些维度；

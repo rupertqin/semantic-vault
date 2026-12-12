@@ -11,8 +11,8 @@ import sqlite3
 
 import pytest
 
-from semantic_video.db import Database
-from semantic_video.models import TagHit
+from semantic_vault.db import Database
+from semantic_vault.models import TagHit
 
 # 迁移前的结构: tags 只有 name UNIQUE + 单个 category; unit_tags 没有多帧证据列
 LEGACY_SCHEMA = """
@@ -146,7 +146,7 @@ def test_migration_is_idempotent(tmp_path):
 
 
 def test_unit_tag_evidence_check_constraint(tmp_path):
-    from semantic_video.models import AssetInfo, MediaUnit, UnitFeatures, UnitResult, UnitTags
+    from semantic_vault.models import AssetInfo, MediaUnit, UnitFeatures, UnitResult, UnitTags
 
     db = Database(str(tmp_path / "ev.db"))
     aid = db.upsert_asset(AssetInfo(path="/v.mp4", name="v.mp4", kind="video"))
@@ -180,8 +180,8 @@ def test_unit_tag_evidence_check_constraint(tmp_path):
 
 
 def test_add_unit_tags_uses_asset_kind_dimension(tmp_path):
-    from semantic_video.models import AssetInfo, MediaUnit, UnitFeatures, UnitTags
-    from semantic_video.models import UnitResult
+    from semantic_vault.models import AssetInfo, MediaUnit, UnitFeatures, UnitTags
+    from semantic_vault.models import UnitResult
 
     db = Database(str(tmp_path / "kind.db"))
     aid = db.upsert_asset(AssetInfo(path="/p.jpg", name="p.jpg", kind="image"))

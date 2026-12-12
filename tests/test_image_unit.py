@@ -2,10 +2,10 @@
 import cv2
 import numpy as np
 
-from semantic_video import caption, ocr
-from semantic_video.config import Config
-from semantic_video.db import Database, db_path
-from semantic_video.pipeline import process_image
+from semantic_vault import caption, ocr
+from semantic_vault.config import Config
+from semantic_vault.db import Database, db_path
+from semantic_vault.pipeline import process_image
 
 
 def _png(path, w=320, h=200):

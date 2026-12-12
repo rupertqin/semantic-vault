@@ -3,10 +3,10 @@ import json
 
 import numpy as np
 
-from semantic_video import backfill, screen, textfacts
-from semantic_video.config import Config, ScreenConfig
-from semantic_video.db import Database
-from semantic_video.models import (
+from semantic_vault import backfill, screen, textfacts
+from semantic_vault.config import Config, ScreenConfig
+from semantic_vault.db import Database
+from semantic_vault.models import (
     AssetInfo, KIND_AUDIO, KIND_IMAGE, KIND_VIDEO, MediaUnit, UnitFeatures, UnitResult,
     UnitTags, tag_hits,
 )

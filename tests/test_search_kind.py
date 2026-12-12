@@ -1,10 +1,10 @@
 """统一检索: 三类媒体共用一套表, 支持 kind 过滤与 OCR 命中。"""
 import numpy as np
 
-from semantic_video import clap
-from semantic_video.config import ClapConfig, embedding_key
-from semantic_video.db import Database
-from semantic_video.models import (
+from semantic_vault import clap
+from semantic_vault.config import ClapConfig, embedding_key
+from semantic_vault.db import Database
+from semantic_vault.models import (
     AssetInfo, MediaUnit, UnitFeatures, UnitResult, UnitTags, tag_hits,
 )
 

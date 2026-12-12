@@ -38,7 +38,7 @@ export const GET: APIRoute = async ({ params, request }) => {
       return jsonError(
         415,
         '未找到 ffmpeg，无法现场生成缩略图',
-        '安装 ffmpeg 或设置 SEMANTIC_VIDEO_FFMPEG，也可在资产页点「生成缺失缩略图」。',
+        '安装 ffmpeg 或设置 SEMANTIC_VAULT_FFMPEG，也可在资产页点「生成缺失缩略图」。',
       );
     }
 

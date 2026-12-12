@@ -1,6 +1,6 @@
 """画面判定: 广告 / 文字卡 / 文字量 / 贴底字幕带。
 
-输入是 :mod:`semantic_video.textfacts` 产出的逐帧行框(``ocr_frames`` 的 JSON),
+输入是 :mod:`semantic_vault.textfacts` 产出的逐帧行框(``ocr_frames`` 的 JSON),
 不碰视频、不跑 OCR —— 有行框就能重判, 毫秒级, 换词表/调阈值不必重采帧。
 
 判定只在分析侧做一次, 结果写进 ``units``::
@@ -11,7 +11,7 @@
 生成侧(genVideo)只读这几列, 不再自带关键词表与阈值 —— 两个仓库各写一套迟早漂移,
 同一画面两边给不同结论比不产出更糟。
 
-词表来自 :mod:`semantic_video.ads`(唯一来源), 阈值来自 ``config.yaml`` 的
+词表来自 :mod:`semantic_vault.ads`(唯一来源), 阈值来自 ``config.yaml`` 的
 ``screen`` 段。改词表/阈值时把 ``screen.version`` +1, 库里旧版本的结果自动视为过期。
 
 ``version == 0`` 表示没判出结论(行框为空/坏 JSON), 调用方据此不写库, 别把

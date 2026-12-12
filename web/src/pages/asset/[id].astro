@@ -111,7 +111,7 @@ const tagHref = (name: string) =>
             <span>⚠</span>
             <div>
               <b>找不到数据库文件</b>
-              <p style="margin:6px 0 0">先运行 semantic-video analyze 入库。</p>
+              <p style="margin:6px 0 0">先运行 semantic-vault analyze 入库。</p>
             </div>
           </div>
         )
@@ -228,7 +228,7 @@ const tagHref = (name: string) =>
             {units.length === 0 ? (
               <EmptyState
                 title="没有匹配的片段"
-                hint={asset.unit_count === 0 ? '该资产还没有语义单元，先运行 semantic-video analyze。' : '换个关键词或清除标签筛选。'}
+                hint={asset.unit_count === 0 ? '该资产还没有语义单元，先运行 semantic-vault analyze。' : '换个关键词或清除标签筛选。'}
                 actionHref={`/asset/${asset.id}`}
               />
             ) : (

@@ -1,9 +1,9 @@
 import os
 import sqlite3
 
-from semantic_video.config import Config
-from semantic_video.db import SCHEMA, Database, db_path
-from semantic_video.models import (
+from semantic_vault.config import Config
+from semantic_vault.db import SCHEMA, Database, db_path
+from semantic_vault.models import (
     AssetInfo, MediaUnit, UnitFeatures, UnitResult, UnitTags, tag_hits,
 )
 
@@ -74,7 +74,7 @@ def test_replace_scenes_overwrites(tmp_path):
 def test_db_path_default(tmp_path):
     cfg = Config()
     cfg.output.dir = str(tmp_path)
-    assert db_path(cfg) == os.path.join(str(tmp_path), "semantic_video.db")
+    assert db_path(cfg) == os.path.join(str(tmp_path), "semantic_vault.db")
 
 
 def test_unknown_tag_auto_registered(tmp_path):
@@ -393,8 +393,8 @@ def test_tag_provenance_saved(tmp_path):
 
 
 def test_delete_video_removes_events_and_files(tmp_path):
-    from semantic_video import events
-    from semantic_video.ads import AdCandidate
+    from semantic_vault import events
+    from semantic_vault.ads import AdCandidate
 
     db = Database(str(tmp_path / "del.db"))
     vid = db.upsert_asset(AssetInfo(path="/v/a.mp4", name="a.mp4"))
@@ -424,7 +424,7 @@ def test_delete_video_removes_events_and_files(tmp_path):
 
 def test_reanalyze_without_caption_keeps_existing_vlm_tags(tmp_path):
     """用 --no-caption 重跑时只重建本次产出的来源, 上次的 vlm 标签不能被抹掉。"""
-    from semantic_video.models import TagHit
+    from semantic_vault.models import TagHit
 
     db = Database(str(tmp_path / "rerun.db"))
     vid = db.upsert_asset(AssetInfo(path="/v/a.mp4", name="a.mp4", duration=2))

@@ -1,4 +1,4 @@
-# semantic-video
+# semantic-vault
 
 本地**多模态媒体语义化**工具：把视频、音频、图片登记为「资产」，切成参与检索的「语义单元」，打上可溯源标签并写入 SQLite。视频切成镜头、音频按需切成片段、图片单张成单元，统一用标签、关键词、时长和媒体类型检索，供剪辑找素材。
 
@@ -73,16 +73,16 @@ assets ──< units ──< unit_tags >── tags
 
 ```bash
 # 解析入口只有 analyze 一个: 新素材 analyze 从文件全量解析; 已入库素材重算语义用 retag
-semantic-video analyze <路径/目录/库内id>   # 全量解析(DSP + 语义 + 向量 + 入库)
-semantic-video retag                    # 从库内向量重算标签 + 判定用途(不解码短素材, 秒级)
-semantic-video retag --dry-run          # 只看分布，不写库
-semantic-video retag --review           # 只列待人工核对的候选对(不写库)
-semantic-video retag --set 12=music     # 人工改判(role_source='user', 机器重跑不覆盖)
-semantic-video retag --refresh-embeddings  # 换窗口口径后重算向量
-semantic-video catalog                 # 全库素材清单 JSON(用途/响度/usable/loopable/tags)
-semantic-video catalog --format csv    # 同样内容的人读一览
-semantic-video organize                 # 出整理计划(dry-run)
-semantic-video organize --apply         # 按用途移动源文件 + 同步库内路径(可 --rollback)
+semantic-vault analyze <路径/目录/库内id>   # 全量解析(DSP + 语义 + 向量 + 入库)
+semantic-vault retag                    # 从库内向量重算标签 + 判定用途(不解码短素材, 秒级)
+semantic-vault retag --dry-run          # 只看分布，不写库
+semantic-vault retag --review           # 只列待人工核对的候选对(不写库)
+semantic-vault retag --set 12=music     # 人工改判(role_source='user', 机器重跑不覆盖)
+semantic-vault retag --refresh-embeddings  # 换窗口口径后重算向量
+semantic-vault catalog                 # 全库素材清单 JSON(用途/响度/usable/loopable/tags)
+semantic-vault catalog --format csv    # 同样内容的人读一览
+semantic-vault organize                 # 出整理计划(dry-run)
+semantic-vault organize --apply         # 按用途移动源文件 + 同步库内路径(可 --rollback)
 ```
 
 `analyze` 与 `retag` 的分工是**文件 vs 库**：analyze 会重新解码/DSP/入库（对已入库素材是原地更新，人工标签、人工用途、人工描述都不会被覆盖）；retag 只重跑「向量 → 标签/用途/描述」，换词库、调阈值、核对 `uncertain` 时用它。旧命令 `audio-role`（→ `retag`）与 `audio-tag`（→ `analyze <id>`）仍可用，会提示改名。
@@ -96,9 +96,9 @@ semantic-video organize --apply         # 按用途移动源文件 + 同步库�
 下游要用「故事文本找配乐」时，**不需要再装一套 CLAP**（重复下载权重、重复推理、两边升级必然漂移）。已算好的东西直接开放出来：
 
 ```bash
-semantic-video audio-embed                                  # -> output/audio-embeddings.{npz,json}
-semantic-video audio-encode --text "rainy night, thunder"    # 文本向量，直接打到 stdout
-semantic-video audio-encode --texts-file story.txt --out t.json
+semantic-vault audio-embed                                  # -> output/audio-embeddings.{npz,json}
+semantic-vault audio-encode --text "rainy night, thunder"    # 文本向量，直接打到 stdout
+semantic-vault audio-encode --texts-file story.txt --out t.json
 ```
 
 三份产物构成契约：
@@ -175,7 +175,7 @@ rank = np.argsort(-(vec @ q))[:10]                   # 点积即余弦
 需要 Python ≥ 3.9 与系统 `ffmpeg`（音频分析/切片/4K 检测硬解；缺失时检测回退 OpenCV，音频相关能力跳过）。
 
 ```bash
-cd semantic-video
+cd semantic-vault
 python -m venv .venv && source .venv/bin/activate
 pip install -e .              # 核心依赖(numpy/opencv/scenedetect/PyYAML)
 pip install -e ".[dev]"       # 测试
@@ -187,67 +187,67 @@ pip install -e ".[audio]"     # CLAP 音频标签/向量检索(torch + transform
 
 ```bash
 # 入库: 自动按扩展名分派(视频/音频/图片), 可传文件或目录
-semantic-video analyze /path/to/media/
-semantic-video /path/to/photo.jpg
-semantic-video analyze bgm.mp3 --no-caption        # 音频本来就不需要 VLM
+semantic-vault analyze /path/to/media/
+semantic-vault /path/to/photo.jpg
+semantic-vault analyze bgm.mp3 --no-caption        # 音频本来就不需要 VLM
 # 断点续跑: 每 50 个单元落一次库并写 output/.analyze_state/<片名>-<配置指纹>.jsonl,
 # 中断后加 --resume 会复用已算完的单元; 成功跑完自动删除, 换配置/模型指纹变化即失效。
-semantic-video analyze /path/to/film.mp4 --resume
+semantic-vault analyze /path/to/film.mp4 --resume
 
 # 查询
-semantic-video list                      # 资产列表(类型/单元数/时长/规格)
-semantic-video list --kind audio
-semantic-video units 1                   # 某资产的单元(时间/分类/标签)
-semantic-video units bgm.mp3 --tag 背景音乐
-semantic-video tags                      # 标签字典(含使用次数)
+semantic-vault list                      # 资产列表(类型/单元数/时长/规格)
+semantic-vault list --kind audio
+semantic-vault units 1                   # 某资产的单元(时间/分类/标签)
+semantic-vault units bgm.mp3 --tag 背景音乐
+semantic-vault tags                      # 标签字典(含使用次数)
 
 # 检索(词汇检索: 重叠双字 + FTS5 + 同义词 + 单字 LIKE 兜底)
-semantic-video search 孤独 夜晚
-semantic-video search 森林 --kind video
-semantic-video search --kind image --tag 文字
-semantic-video search 夜上海                    # OCR 文本也参与检索
-semantic-video search --audio-text "悬疑 低频"   # CLAP 音文向量检索(需 [audio] + 已存向量)
-semantic-video search 城市 --format json --out 城市.json
+semantic-vault search 孤独 夜晚
+semantic-vault search 森林 --kind video
+semantic-vault search --kind image --tag 文字
+semantic-vault search 夜上海                    # OCR 文本也参与检索
+semantic-vault search --audio-text "悬疑 低频"   # CLAP 音文向量检索(需 [audio] + 已存向量)
+semantic-vault search 城市 --format json --out 城市.json
 
 # 增量补语义(可中断续跑; 图片直接读文件, 视频按时间取帧)
-semantic-video caption --limit 100
+semantic-vault caption --limit 100
 # 重跑已有机器描述(换 prompt/词表后重建): 整体替换 vlm 标签, 人工描述不动
-semantic-video caption --redo --sample 100 --dump output/caption_probe.jsonl
+semantic-vault caption --redo --sample 100 --dump output/caption_probe.jsonl
 # 只重跑候选池里的单元(增量实验, 不必全库)
-semantic-video caption --redo --ids-file candidates.txt --dump output/caption_pool.jsonl
+semantic-vault caption --redo --ids-file candidates.txt --dump output/caption_pool.jsonl
 # 三帧多数投票(20%/50%/80%; 证据写 unit_tags.support_count/frame_count, 单帧不写)
 # 默认 vote_scope=mood: 只有情绪投票, 其余维度取最完整那一帧; multi_frame_min_duration
 # 让多帧只花在长单元上。换生产 prompt 用 config.yaml 的 caption.prompt_variant。
-semantic-video caption --redo --frames 3 --limit 100
+semantic-vault caption --redo --frames 3 --limit 100
 # 实验阶段只读库: 不跑迁移、不写标注, 结果只经 --dump 拿到
-semantic-video caption --redo --sample 30 --no-write --dump output/caption_probe.jsonl
+semantic-vault caption --redo --sample 30 --no-write --dump output/caption_probe.jsonl
 
 # 提示词 A/B(ADR 0009; 只读库, 产物在 docs/reports/caption-ab/)
-semantic-video caption-ab --limit 200 --seed 0        # 两层抽样 200 单元 × 3 变体
-semantic-video caption-ab --score docs/reports/caption-ab/scores.csv \
+semantic-vault caption-ab --limit 200 --seed 0        # 两层抽样 200 单元 × 3 变体
+semantic-vault caption-ab --score docs/reports/caption-ab/scores.csv \
                           --key docs/reports/caption-ab/blind-key.csv
 # 规则字段 -> 独立维度(先审计后映射; 不加 --commit 全程只读)
-semantic-video tag-audit                 # suggested_use / units.audio 分布与空镜交集
-semantic-video tag-rules --commit        # 写 video.edit_use / video.soundscape(source=rule)
-semantic-video retag                      # 音频: 从库内向量重算标签/用途(不重解码)
-semantic-video analyze bgm.mp3            # 音频: 从文件全量重解析(也可 analyze <库内id>)
+semantic-vault tag-audit                 # suggested_use / units.audio 分布与空镜交集
+semantic-vault tag-rules --commit        # 写 video.edit_use / video.soundscape(source=rule)
+semantic-vault retag                      # 音频: 从库内向量重算标签/用途(不重解码)
+semantic-vault analyze bgm.mp3            # 音频: 从文件全量重解析(也可 analyze <库内id>)
 
 # 画面判定(广告/字卡/文字量/字幕带): 分析时自动产出, 老库或缺判定的单元用这个命令补
-semantic-video ocr-facts                  # 全库补(断点续跑; 有行框的只重判, 零 OCR)
-semantic-video ocr-facts -j 6             # 并发数(不给就用 screen.backfill_jobs; 外接盘随机读是瓶颈)
+semantic-vault ocr-facts                  # 全库补(断点续跑; 有行框的只重判, 零 OCR)
+semantic-vault ocr-facts -j 6             # 并发数(不给就用 screen.backfill_jobs; 外接盘随机读是瓶颈)
                                           # 任务按 screen.backfill_chunk 条一块切, 同一部片可分给多个进程
-semantic-video ocr-facts 9 --limit 20     # 只补某部片的前 20 个单元(资产 id/路径/文件名)
-semantic-video ocr-facts --force          # 换采样帧数/OCR 分辨率后重新抽帧重算
+semantic-vault ocr-facts 9 --limit 20     # 只补某部片的前 20 个单元(资产 id/路径/文件名)
+semantic-vault ocr-facts --force          # 换采样帧数/OCR 分辨率后重新抽帧重算
 
 # 浏览
-semantic-video thumbs                     # 视频中点帧 / 图片缩放 / 音频真实波形
-semantic-video gallery                    # 静态素材页 output/gallery.html
+semantic-vault thumbs                     # 视频中点帧 / 图片缩放 / 音频真实波形
+semantic-vault gallery                    # 静态素材页 output/gallery.html
 
 # 导出/切片
-semantic-video export 1 --format json
-semantic-video export 1 --tag 人物 --out 人物素材.csv
-semantic-video extract 1                  # 视频/音频按单元切段, 图片复制一份
-semantic-video delete /Volumes/T9/Movies --dry-run
+semantic-vault export 1 --format json
+semantic-vault export 1 --tag 人物 --out 人物素材.csv
+semantic-vault extract 1                  # 视频/音频按单元切段, 图片复制一份
+semantic-vault delete /Volumes/T9/Movies --dry-run
 ```
 
 `units` 的旧命令名 `scenes` 保留为别名。`units/export/extract` 的参数可以是 `id`、路径或文件名。
@@ -283,7 +283,7 @@ semantic-video delete /Volumes/T9/Movies --dry-run
 - **人工标注**：抽屉里加标签（写 `source=user`）、删人工标签、改描述（写 `description_source=user`）。机器标签只读，人工内容不会被机器重跑覆盖。
 - **入库与任务**：任务中心把 CLI 操作搬到界面（入库 / 补描述 / 画面回填 / 缩略图 / 导出 / 切段 / 删除），同一时间只跑一个，进度与日志实时回传，入库与删除可撤销。入库除了手填路径，还有内置文件选择器：服务端 `/api/fs` 列「子目录 + 媒体文件」，多选后把绝对路径追加进输入框（浏览器原生 `<input type="file">` 拿不到绝对路径，而 `analyze` 需要）。
 
-数据**不经任何 Python HTTP 服务**：Astro 的服务端用 Node 内置 `node:sqlite` 直接读同一个库文件；Python 仍只负责分析、切分与缩略图生成（「生成缺失缩略图」按钮就是调一次 `semantic-video thumbs <id>`）。
+数据**不经任何 Python HTTP 服务**：Astro 的服务端用 Node 内置 `node:sqlite` 直接读同一个库文件；Python 仍只负责分析、切分与缩略图生成（「生成缺失缩略图」按钮就是调一次 `semantic-vault thumbs <id>`）。
 
 ```bash
 cd web
@@ -298,11 +298,11 @@ npm test                    # node --test（分词/查询/写入/Range）
 
 | 变量 | 作用 |
 |---|---|
-| `SEMANTIC_VIDEO_DB` | SQLite 路径；默认从当前目录向上找 `output/semantic_video.db` |
-| `SEMANTIC_VIDEO_OUTPUT` | 产物目录（缩略图 / `clipcache/` 音轨缓存） |
-| `SEMANTIC_VIDEO_BIN` | 「补缩略图」调用的 Python CLI，默认 `semantic-video` |
-| `SEMANTIC_VIDEO_FFMPEG` | 视频 clip 裁剪/抽音轨用的 ffmpeg，默认 PATH 里的 `ffmpeg` |
-| `SEMANTIC_VIDEO_CLIP_WIDTH` | 预览片段最大宽度，默认 `1280`；`0` 保持源分辨率 |
+| `SEMANTIC_VAULT_DB` | SQLite 路径；默认从当前目录向上找 `output/semantic_vault.db` |
+| `SEMANTIC_VAULT_OUTPUT` | 产物目录（缩略图 / `clipcache/` 音轨缓存） |
+| `SEMANTIC_VAULT_BIN` | 「补缩略图」调用的 Python CLI，默认 `semantic-vault` |
+| `SEMANTIC_VAULT_FFMPEG` | 视频 clip 裁剪/抽音轨用的 ffmpeg，默认 PATH 里的 `ffmpeg` |
+| `SEMANTIC_VAULT_CLIP_WIDTH` | 预览片段最大宽度，默认 `1280`；`0` 保持源分辨率 |
 | `HOST` / `PORT` | 默认 `127.0.0.1:4321` |
 
 边界与注意：
@@ -345,12 +345,12 @@ image:
 ## 项目结构
 
 ```
-semantic-video/
+semantic-vault/
 ├── pyproject.toml              # 元数据 + 依赖 + 入口脚本
 ├── config.yaml                 # 配置示例(含注释)
 ├── GLOSSARY.md                 # 领域术语(asset / unit / 派生切片 / 特征 vs 语义)
 ├── docs/adr/                   # 架构决策记录
-├── src/semantic_video/
+├── src/semantic_vault/
 │   ├── cli.py                  # 命令行(analyze/list/units/search/caption/...)
 │   ├── models.py               # AssetInfo / MediaUnit / UnitResult / TagHit
 │   ├── db.py                   # SQLite 分表 + 非破坏性更新 + FTS/向量

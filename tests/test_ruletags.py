@@ -1,7 +1,7 @@
 """规则字段映射(ADR 0009): 词表映射、审计交集、幂等写入、不污染 VLM 维度。"""
-from semantic_video import ruletags
-from semantic_video.db import Database
-from semantic_video.models import (
+from semantic_vault import ruletags
+from semantic_vault.db import Database
+from semantic_vault.models import (
     AssetInfo, MediaUnit, TagHit, UnitFeatures, UnitResult, UnitTags,
 )
 
@@ -23,7 +23,7 @@ def test_edit_use_label_maps_free_form_phrases():
 
 
 def test_edit_use_labels_stay_in_vocab():
-    from semantic_video.config import EDIT_USE_LABELS, SOUNDSCAPE_LABELS
+    from semantic_vault.config import EDIT_USE_LABELS, SOUNDSCAPE_LABELS
 
     for raw in ("空镜/一般素材", "氛围空镜(配乐)", "带字幕/说明的镜头", "静音片段(可配音/字幕)",
                 "标题/字幕卡", "快切转场", "一般素材", "未来才会有的值"):
@@ -37,7 +37,7 @@ def test_edit_use_labels_stay_in_vocab():
 
 def test_edit_use_does_not_reuse_visual_use_names():
     """规则词表与 VLM 词表分开: 同名会让 /tags 与筛选面板混维度。"""
-    from semantic_video.config import EDIT_USE_LABELS, USE_LABELS
+    from semantic_vault.config import EDIT_USE_LABELS, USE_LABELS
 
     assert not (set(EDIT_USE_LABELS) & set(USE_LABELS))
 

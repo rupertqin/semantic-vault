@@ -4,12 +4,12 @@
 
 - **关键帧**用 ``ffmpeg -skip_frame nokey -frame_pts 1`` 导出, 文件名里的数字就是
   真实 PTS(以流 time_base 为单位), 再乘 time_base 换算成秒 —— 不按下标推时间。
-- **OCR** 走项目内 Swift Vision 工具(:mod:`semantic_video.ocr`), 无 pip 依赖。
+- **OCR** 走项目内 Swift Vision 工具(:mod:`semantic_vault.ocr`), 无 pip 依赖。
 - **候选**由博彩词表 + 网址/联系方式/邀请码模式打分; 已有 Caption 文本作为弱线索。
 - **聚合**把间隔小于 ``ads.gap`` 的命中共成一个区间, 区间边界吸附到最近的镜头切点。
 - **复核**只对候选区间抽 3~5 帧交给 VLM, 不逐帧推理。
 
-本模块只产出 :class:`AdCandidate`, 是否落库由 :mod:`semantic_video.events` 决定,
+本模块只产出 :class:`AdCandidate`, 是否落库由 :mod:`semantic_vault.events` 决定,
 因此可以「只读原型」跑一遍看命中与耗时。
 """
 from __future__ import annotations
