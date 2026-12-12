@@ -32,7 +32,7 @@ function selectOp(kind: string): void {
 
   const hint = form.querySelector<HTMLElement>('[data-asset-hint]');
   if (hint) {
-    if (kind === 'analyze') hint.textContent = '入库不需要选资产；在下方填写文件或目录路径。';
+    if (kind === 'analyze') hint.textContent = '入库不需要选资产；填写路径或用「浏览文件」挑选。';
     else if (kind === 'gallery') hint.textContent = '素材页是全库操作，不需要选资产。';
     else if (kind === 'export' || kind === 'extract' || kind === 'delete') {
       hint.textContent = '这个操作必须选择一个资产。';

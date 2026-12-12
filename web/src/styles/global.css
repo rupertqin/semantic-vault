@@ -689,6 +689,12 @@ label.chip {
   background: rgba(255, 255, 255, 0.05);
 }
 
+.btn--sm {
+  height: 28px;
+  padding: 0 10px;
+  font-size: 12px;
+}
+
 /* ============================ 卡片网格 ============================ */
 
 .grid {
@@ -1157,10 +1163,28 @@ label.chip {
 .pagination {
   display: flex;
   align-items: center;
-  justify-content: center;
-  gap: 6px;
+  justify-content: space-between;
+  gap: 10px 6px;
   padding: 18px 0 4px;
   flex-wrap: wrap;
+}
+
+.pager-group {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.pager-info {
+  color: var(--faint);
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+.pager-info b {
+  color: var(--muted);
+  font-weight: 500;
 }
 
 .pager {
@@ -2311,6 +2335,243 @@ details.raw pre {
   justify-content: flex-end;
   gap: 8px;
   margin-top: 4px;
+}
+
+/* ============================ 入库文件选择器 ============================ */
+
+.pick-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin-top: 10px;
+}
+
+.field-hint {
+  font-size: 11px;
+  color: var(--faint);
+}
+
+.modal.modal--picker {
+  width: 100%;
+  max-width: min(780px, calc(100vw - 24px));
+}
+
+.picker {
+  gap: 8px;
+}
+
+.picker__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.picker__close {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  color: var(--faint);
+  font-size: 14px;
+  line-height: 1;
+  padding: 4px 6px;
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.picker__close:hover {
+  color: var(--fg);
+  background: rgba(255, 255, 255, 0.06);
+}
+
+.picker__path {
+  display: flex;
+  gap: 6px;
+}
+
+.picker__path input {
+  flex: 1;
+  min-width: 0;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 12px;
+}
+
+.picker__bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.picker__roots {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  min-width: 0;
+  flex: 1;
+}
+
+.picker__toggle {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex: 0 0 auto;
+  color: var(--faint);
+  font-size: 11px;
+  cursor: pointer;
+  user-select: none;
+}
+
+.picker__toggle input {
+  margin: 0;
+  accent-color: var(--accent);
+}
+
+.picker__root {
+  appearance: none;
+  padding: 3px 9px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: #12161f;
+  color: var(--muted);
+  font: inherit;
+  font-size: 11.5px;
+  cursor: pointer;
+  transition: color 140ms ease, border-color 140ms ease;
+}
+
+.picker__root:hover:not(:disabled) {
+  color: var(--fg);
+  border-color: #3a4252;
+}
+
+.picker__root:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.picker__crumb {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px;
+  max-height: 54px;
+  overflow-y: auto;
+  font-size: 11.5px;
+}
+
+.picker__crumb-item {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  padding: 1px 3px;
+  border-radius: 5px;
+  color: var(--muted);
+  font: inherit;
+  font-size: 11.5px;
+  cursor: pointer;
+}
+
+.picker__crumb-item:hover {
+  color: var(--fg);
+  background: rgba(255, 255, 255, 0.06);
+}
+
+.picker__crumb-sep {
+  color: var(--faint);
+}
+
+.picker__list {
+  margin: 0;
+  padding: 4px;
+  list-style: none;
+  display: grid;
+  gap: 1px;
+  align-content: start;
+  max-height: min(52vh, 420px);
+  overflow-y: auto;
+  border: 1px solid var(--line-soft);
+  border-radius: 10px;
+  background: rgba(8, 10, 15, 0.5);
+}
+
+.picker__row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 8px;
+  border-radius: 7px;
+  font-size: 12.5px;
+}
+
+.picker__row:hover {
+  background: rgba(255, 255, 255, 0.04);
+}
+
+.picker__row.is-picked {
+  background: var(--accent-soft);
+}
+
+.picker__check {
+  flex: 0 0 auto;
+  margin: 0;
+  accent-color: var(--accent);
+}
+
+.picker__enter {
+  flex: 1;
+  min-width: 0;
+  appearance: none;
+  border: 0;
+  background: transparent;
+  padding: 0;
+  color: var(--fg);
+  font: inherit;
+  text-align: left;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+
+.picker__enter--dir {
+  color: #b9c6ff;
+}
+
+.picker__enter:hover {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.picker__meta {
+  flex: 0 0 auto;
+  color: var(--faint);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.picker__empty {
+  padding: 18px 8px;
+  text-align: center;
+  color: var(--faint);
+  font-size: 12px;
+}
+
+.picker__status {
+  margin: 0;
+  min-height: 15px;
+  color: var(--faint);
+  font-size: 11.5px;
+}
+
+.picker__actions {
+  align-items: center;
+}
+
+.picker__picked {
+  margin-right: auto;
+  color: var(--muted);
+  font-size: 11.5px;
 }
 
 /* ============================ 标签统计页 ============================ */

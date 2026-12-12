@@ -6,7 +6,7 @@ import Pagination from '../components/Pagination.astro';
 import EmptyState from '../components/EmptyState.astro';
 import { dbExists, dbFile } from '../lib/env.ts';
 import * as Q from '../lib/queries.ts';
-import { intParam, kindParam } from '../lib/url.ts';
+import { applyParams, href, intParam, kindParam, pageOverflow } from '../lib/url.ts';
 
 const params = Astro.url.searchParams;
 const page = intParam(params, 'page', 1);
@@ -20,7 +20,7 @@ let loadError: string | null = null;
 let statsData: Q.Stats | null = null;
 let tags: Q.TagInfo[] = [];
 let items: Q.AssetRow[] = [];
-let hasMore = false;
+let total = 0;
 
 if (dbReady) {
   try {
@@ -34,9 +34,17 @@ if (dbReady) {
       offset: (page - 1) * limit,
     });
     items = result.items;
-    hasMore = result.hasMore;
+    total = result.total;
   } catch (error) {
     loadError = error instanceof Error ? error.message : String(error);
+  }
+}
+
+// 页码超出末页（手改地址 / 筛选后残留）时跳到最后一页，而不是渲染空列表。
+if (dbReady && !loadError) {
+  const overflow = pageOverflow(page, total, limit);
+  if (overflow !== null) {
+    return Astro.redirect(href('/', applyParams(params, { page: String(overflow) }, { resetPage: false })));
   }
 }
 
@@ -120,7 +128,7 @@ const filterSummary = [
       }
 
       {dbReady && !loadError && items.length > 0 && (
-        <Pagination path="/" params={params} page={page} hasMore={hasMore} />
+        <Pagination path="/" params={params} page={page} total={total} pageSize={limit} />
       )}
     </section>
   </div>

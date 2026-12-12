@@ -67,6 +67,11 @@ test('listAssets：类型过滤、标签 AND、has_more', () => {
   const page = Q.listAssets({ limit: 2 });
   assert.equal(page.items.length, 2);
   assert.equal(page.hasMore, true);
+  // total 是「同筛选条件」的总数，与 limit/offset 无关（分页器算总页数用）
+  assert.equal(page.total, 3);
+  assert.equal(Q.listAssets({}).total, 3);
+  assert.equal(Q.listAssets({ kind: 'audio' }).total, 1);
+  assert.equal(Q.listAssets({ q: '不存在的东西' }).total, 0);
 });
 
 test('searchUnits：中文双字命中描述，并按 bm25 返回', () => {
@@ -95,13 +100,35 @@ test('searchUnits：标签 AND、类型、时长与排除广告', () => {
   assert.ok(!noAds.includes(2));
 });
 
-test('searchUnits：分页多取一条判断 hasMore', () => {
+test('searchUnits：分页多取一条判断 hasMore，并给出总数', () => {
   const first = Q.searchUnits({ limit: 2 });
   assert.equal(first.items.length, 2);
   assert.equal(first.hasMore, true);
   const second = Q.searchUnits({ limit: 2, offset: 4 });
   assert.equal(second.items.length, 1);
   assert.equal(second.hasMore, false);
+  // 两页的 total 相同（总数与翻页无关），且等于不加 limit 时的条数
+  assert.equal(first.total, 5);
+  assert.equal(second.total, 5);
+  assert.equal(Q.searchUnits({}).total, Q.searchUnits({}).items.length);
+  // 命中 0 时 total 也是 0，分页器据此隐藏
+  assert.equal(Q.searchUnits({ tags: ['夜晚', '森林'] }).total, 0);
+});
+
+test('searchUnits：FTS / 单字 LIKE 兜底路径的 total 与结果条数一致', () => {
+  const fts = Q.searchUnits({ q: '夜晚' });
+  assert.equal(fts.total, fts.items.length);
+  assert.equal(fts.total, 1);
+
+  // 只有单字时走 LIKE 兜底，count 必须走同一条路径
+  const single = Q.searchUnits({ q: '夜' });
+  assert.ok(single.total >= 1);
+  assert.equal(single.total, single.items.length);
+
+  // 兜底也没命中：total 0（不能因为 count 走别的路径而虚报）
+  assert.equal(Q.searchUnits({ q: '雾' }).total, 0);
+  // 同义词扩展后的 OR 路径
+  assert.equal(Q.searchUnits({ q: '深夜' }).total, Q.searchUnits({ q: '深夜' }).items.length);
 });
 
 test('searchUnits：OCR 与标签也参与检索', () => {
@@ -141,6 +168,9 @@ test('getUnit：详情含标签、特征与邻居', () => {
 test('listUnitsOfAsset：按标签过滤', () => {
   const result = Q.listUnitsOfAsset(1, { tag: '森林' });
   assert.deepEqual(result.items.map((i) => i.id), [3]);
+  assert.equal(result.total, 1);
+  assert.equal(Q.listUnitsOfAsset(1).total, 3);
+  assert.equal(Q.listUnitsOfAsset(1, { limit: 1 }).hasMore, true);
 });
 
 test('addUserTag：写 source=user 并同步 FTS', () => {

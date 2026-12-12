@@ -1,7 +1,9 @@
 /**
  * 只读查询层：SQL 只出现在这里（页面与 API 路由不拼 SQL）。
  *
- * 分页一律「多取一条」判断 has_more，不在大表上做 COUNT(*)。
+ * 分页同时给出两样东西：`hasMore`（多取一条判断，永远准确）与 `total`（同 WHERE
+ * 的 COUNT(*)，分页器要显示总页数/共 N 条）。量级是 250 个资产 / 9000 个单元，
+ * 多一次 COUNT 的代价远小于「只能一页一页点下去」的体验损失。
  */
 import { all, one, type SqlValue } from './db.ts';
 import { matchExpr, splitQuery } from './search.ts';
@@ -128,6 +130,13 @@ export interface AssetFilter {
 interface FilterParts {
   clauses: string[];
   params: SqlValue[];
+}
+
+/** 列表查询的统一返回：当前页数据 + 是否还有下一页 + 筛选总条数。 */
+export interface PagedResult<T> {
+  items: T[];
+  hasMore: boolean;
+  total: number;
 }
 
 const AD_CLAUSE = (alias: string) =>
@@ -366,13 +375,13 @@ function mapAsset(row: Record<string, unknown>): AssetRow {
   };
 }
 
-export function listAssets(
-  input: AssetFilter = {},
-): { items: AssetRow[]; hasMore: boolean } {
+export function listAssets(input: AssetFilter = {}): PagedResult<AssetRow> {
   const limit = clampLimit(input.limit, 24, 96);
   const offset = Math.max(0, Math.floor(input.offset ?? 0));
   const { clauses, params } = assetFilter(input);
   const where = clauses.length ? ` WHERE ${clauses.join(' AND ')}` : '';
+  const countRow = one<{ n: number }>(`SELECT COUNT(*) AS n FROM assets a${where}`, ...params);
+  const total = countRow ? num(countRow.n) : 0;
   const rows = all<Record<string, unknown>>(
     `${ASSET_SELECT}${where} ORDER BY a.id LIMIT ? OFFSET ?`,
     ...params,
@@ -380,7 +389,7 @@ export function listAssets(
     offset,
   );
   const hasMore = rows.length > limit;
-  return { items: rows.slice(0, limit).map(mapAsset), hasMore };
+  return { items: rows.slice(0, limit).map(mapAsset), hasMore, total };
 }
 
 export function getAsset(assetId: number): AssetDetail | null {
@@ -547,6 +556,12 @@ function plainIds(
   ).map((row) => num(row.id));
 }
 
+function plainCount(clauses: readonly string[], params: readonly SqlValue[]): number {
+  const where = clauses.length ? ` WHERE ${clauses.join(' AND ')}` : '';
+  const row = one<{ n: number }>(`SELECT COUNT(*) AS n FROM units s${where}`, ...params);
+  return row ? num(row.n) : 0;
+}
+
 function ftsIds(
   terms: readonly string[],
   op: 'AND' | 'OR',
@@ -569,6 +584,83 @@ function ftsIds(
   ).map((row) => num(row.id));
 }
 
+function ftsCount(
+  terms: readonly string[],
+  op: 'AND' | 'OR',
+  clauses: readonly string[],
+  params: readonly SqlValue[],
+): number {
+  const expr = matchExpr(terms, op);
+  if (!expr) return 0;
+  const where = clauses.length ? ` AND ${clauses.join(' AND ')}` : '';
+  const row = one<{ n: number }>(
+    `SELECT COUNT(*) AS n FROM units_fts f JOIN units s ON s.id = f.unit_id
+      WHERE units_fts MATCH ?${where}`,
+    expr,
+    ...params,
+  );
+  return row ? num(row.n) : 0;
+}
+
+/** 一种召回路径：取当前页的 id，以及同一路径下的总命中数。 */
+interface RecallPlan {
+  ids(fetch: number, offset: number): number[];
+  count(): number;
+}
+
+function plainPlan(clauses: readonly string[], params: readonly SqlValue[]): RecallPlan {
+  return {
+    ids: (fetch, offset) => plainIds(clauses, params, fetch, offset),
+    count: () => plainCount(clauses, params),
+  };
+}
+
+function ftsPlan(
+  terms: readonly string[],
+  op: 'AND' | 'OR',
+  clauses: readonly string[],
+  params: readonly SqlValue[],
+): RecallPlan {
+  return {
+    ids: (fetch, offset) => ftsIds(terms, op, clauses, params, fetch, offset),
+    count: () => ftsCount(terms, op, clauses, params),
+  };
+}
+
+const EMPTY_PLAN: RecallPlan = { ids: () => [], count: () => 0 };
+
+/**
+ * 选召回路径：FTS AND → FTS OR → 单字 LIKE 兜底 → 纯条件。
+ * 用 `count()` 而不是「本页有没有结果」来决定降级，翻到超出末页时不会误判成 0 命中。
+ */
+function recallPlan(query: string, clauses: string[], params: SqlValue[]): RecallPlan {
+  if (!query) return plainPlan(clauses, params);
+
+  const { ftsTerms, likeTerms } = splitQuery(query);
+  const textClauses = [...clauses];
+  const textParams = [...params];
+  appendLikeClauses(likeTerms, textClauses, textParams);
+
+  if (!ftsTerms.length) {
+    return likeTerms.length ? plainPlan(textClauses, textParams) : plainPlan(clauses, params);
+  }
+
+  const and = ftsPlan(ftsTerms, 'AND', textClauses, textParams);
+  if (and.count() > 0) return and;
+
+  const or = ftsPlan(ftsTerms, 'OR', textClauses, textParams);
+  if (or.count() > 0) return or;
+
+  if (ftsTerms.some((term) => term.length === 1)) {
+    // 单字词可能只靠同义词命中 FTS；全空时用全部词做一次 LIKE 兜底（保留 AND 语义）。
+    const fallbackClauses = [...textClauses];
+    const fallbackParams = [...textParams];
+    appendLikeClauses(ftsTerms, fallbackClauses, fallbackParams);
+    return plainPlan(fallbackClauses, fallbackParams);
+  }
+  return EMPTY_PLAN;
+}
+
 /** 单字/切不出双字的词进不了 FTS 索引，作为 AND 条件叠加到所有召回路径。 */
 function appendLikeClauses(
   terms: readonly string[],
@@ -587,47 +679,23 @@ function appendLikeClauses(
   }
 }
 
-export function searchUnits(input: UnitFilter = {}): { items: UnitRow[]; hasMore: boolean } {
+export function searchUnits(input: UnitFilter = {}): PagedResult<UnitRow> {
   const limit = clampLimit(input.limit, 30, 120);
   const offset = Math.max(0, Math.floor(input.offset ?? 0));
   const query = (input.q ?? '').trim();
   const { clauses, params } = unitFilter(input);
-  const fetch = limit + 1;
 
-  let ids: number[] = [];
-  if (query) {
-    const { ftsTerms, likeTerms } = splitQuery(query);
-    const textClauses = [...clauses];
-    const textParams = [...params];
-    appendLikeClauses(likeTerms, textClauses, textParams);
-
-    if (ftsTerms.length) {
-      ids = ftsIds(ftsTerms, 'AND', textClauses, textParams, fetch, offset);
-      if (!ids.length) ids = ftsIds(ftsTerms, 'OR', textClauses, textParams, fetch, offset);
-      if (!ids.length && ftsTerms.some((term) => term.length === 1)) {
-        // 单字词可能只靠同义词命中 FTS；全空时用全部词做一次 LIKE 兜底（保留 AND 语义）。
-        const fallbackClauses = [...textClauses];
-        const fallbackParams = [...textParams];
-        appendLikeClauses(ftsTerms, fallbackClauses, fallbackParams);
-        ids = plainIds(fallbackClauses, fallbackParams, fetch, offset);
-      }
-    } else if (likeTerms.length) {
-      ids = plainIds(textClauses, textParams, fetch, offset);
-    } else {
-      ids = plainIds(clauses, params, fetch, offset);
-    }
-  } else {
-    ids = plainIds(clauses, params, fetch, offset);
-  }
-
-  const hasMore = ids.length > limit;
-  return { items: unitsByIds(ids.slice(0, limit)), hasMore };
+  const plan = recallPlan(query, clauses, params);
+  const total = plan.count();
+  const ids = plan.ids(limit + 1, offset);
+  const items = unitsByIds(ids.slice(0, limit));
+  return { items, hasMore: offset + items.length < total, total };
 }
 
 export function listUnitsOfAsset(
   assetId: number,
   input: { q?: string; tag?: string; limit?: number; offset?: number } = {},
-): { items: UnitRow[]; hasMore: boolean } {
+): PagedResult<UnitRow> {
   const limit = clampLimit(input.limit, 48, 120);
   const offset = Math.max(0, Math.floor(input.offset ?? 0));
   const clauses: string[] = ['s.asset_id = ?'];
@@ -647,9 +715,10 @@ export function listUnitsOfAsset(
     );
     params.push(input.tag);
   }
+  const total = plainCount(clauses, params);
   const ids = plainIds(clauses, params, limit + 1, offset);
-  const hasMore = ids.length > limit;
-  return { items: unitsByIds(ids.slice(0, limit)), hasMore };
+  const items = unitsByIds(ids.slice(0, limit));
+  return { items, hasMore: offset + items.length < total, total };
 }
 
 export interface UnitMediaRef {

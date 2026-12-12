@@ -5,7 +5,7 @@ import Pagination from '../../components/Pagination.astro';
 import EmptyState from '../../components/EmptyState.astro';
 import { dbExists } from '../../lib/env.ts';
 import * as Q from '../../lib/queries.ts';
-import { applyParams, href, intParam } from '../../lib/url.ts';
+import { applyParams, href, intParam, pageOverflow } from '../../lib/url.ts';
 import { fmtBytes, fmtDuration, KIND_BADGE, KIND_LABELS } from '../../lib/format.ts';
 
 const params = Astro.url.searchParams;
@@ -19,7 +19,7 @@ const dbReady = dbExists();
 let asset: Q.AssetDetail | null = null;
 let statsData: Q.Stats | null = null;
 let units: Q.UnitRow[] = [];
-let hasMore = false;
+let total = 0;
 let tagCounts: Q.TagInfo[] = [];
 let loadError: string | null = null;
 
@@ -37,13 +37,23 @@ if (!Number.isFinite(assetId) || assetId <= 0) {
         offset: (page - 1) * limit,
       });
       units = result.items;
-      hasMore = result.hasMore;
+      total = result.total;
       tagCounts = Q.assetTagCounts(assetId);
     } else {
       Astro.response.status = 404;
     }
   } catch (error) {
     loadError = error instanceof Error ? error.message : String(error);
+  }
+}
+
+// 页码超出末页（手改地址 / 筛选后残留）时跳到最后一页，而不是渲染空列表。
+if (asset && !loadError) {
+  const overflow = pageOverflow(page, total, limit);
+  if (overflow !== null) {
+    return Astro.redirect(
+      href(`/asset/${assetId}`, applyParams(params, { page: String(overflow) }, { resetPage: false })),
+    );
   }
 }
 
@@ -199,7 +209,9 @@ const tagHref = (name: string) =>
               <h1>
                 片段
                 <small>
-                  {units.length > 0 ? `第 ${(page - 1) * limit + 1}–${(page - 1) * limit + units.length} 个` : '无'}
+                  {units.length > 0
+                    ? `第 ${(page - 1) * limit + 1}–${(page - 1) * limit + units.length} 个 · 共 ${total} 个`
+                    : '无'}
                   {tag ? ` · 标签「${tag}」` : ''}
                   {q ? ` · 关键词「${q}」` : ''}
                 </small>
@@ -228,7 +240,13 @@ const tagHref = (name: string) =>
             )}
 
             {units.length > 0 && (
-              <Pagination path={`/asset/${asset.id}`} params={params} page={page} hasMore={hasMore} />
+              <Pagination
+                path={`/asset/${asset.id}`}
+                params={params}
+                page={page}
+                total={total}
+                pageSize={limit}
+              />
             )}
           </>
         )

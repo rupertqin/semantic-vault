@@ -1,64 +1,82 @@
 ---
-import { applyParams, href } from '../lib/url.ts';
+import { applyParams, href, pageCount } from '../lib/url.ts';
 
 interface Props {
   path: string;
   params: URLSearchParams;
   page: number;
-  hasMore: boolean;
+  /** 当前筛选下的总条数（同 WHERE 的 COUNT）。 */
+  total: number;
+  /** 每页条数；和页面里传给查询的 limit 保持一致。 */
+  pageSize: number;
 }
 
-const { path, params, page, hasMore } = Astro.props;
+const { path, params, page, total, pageSize } = Astro.props;
+const perPage = Math.max(1, pageSize);
+const pages = pageCount(total, perPage);
+// URL 里的 page 可能超出末页（筛选变化后手改地址），按末页显示，不渲染空页。
+const current = Math.min(Math.max(1, page), pages);
 const pageHref = (target: number) =>
   href(path, applyParams(params, { page: String(target) }, { resetPage: false }));
-const prevHref = pageHref(page - 1);
-const nextHref = pageHref(page + 1);
 
-// 没有 COUNT(*)：只知道「有下一页」时，页码最多推到 page+1；
-// 但仍把 1、当前页前后展示出来，避免分页器只剩一个数字。
-const lastKnown = hasMore ? page + 1 : page;
-const numbers = [...new Set([1, Math.max(1, page - 1), page, Math.min(lastKnown, page + 1)])]
-  .filter((n) => n >= 1 && n <= Math.max(1, lastKnown))
-  .sort((a, b) => a - b);
+// 首末页常驻 + 当前页前后各 2 页，中间用省略号补位。
+const visible = new Set<number>([1, pages]);
+for (let n = current - 2; n <= current + 2; n += 1) {
+  if (n >= 1 && n <= pages) visible.add(n);
+}
+const numbers = [...visible].sort((a, b) => a - b);
+
+const rangeStart = total === 0 ? 0 : (current - 1) * perPage + 1;
+const rangeEnd = Math.min(total, current * perPage);
 ---
 
 {
-  (page > 1 || hasMore) && (
+  pages > 1 && (
     <nav class="pagination" aria-label="分页">
-      {page > 1 ? (
-        <a class="pager" href={prevHref} rel="prev">
-          上一页
-        </a>
-      ) : (
-        <span class="pager is-disabled" aria-hidden="true">
-          上一页
-        </span>
-      )}
+      <span class="pager-info">
+        共 <b>{total}</b> 条 · 第 {rangeStart}–{rangeEnd} 条
+      </span>
 
-      {numbers.map((n, index) => (
-        <>
-          {index > 0 && n - numbers[index - 1] > 1 && <span class="pager pager--gap">…</span>}
-          {n === page ? (
-            <span class="pager is-on" aria-current="page">
-              {n}
-            </span>
-          ) : (
-            <a class="pager" href={pageHref(n)}>
-              {n}
-            </a>
-          )}
-        </>
-      ))}
+      <span class="pager-group">
+        {current > 1 ? (
+          <a class="pager" href={pageHref(current - 1)} rel="prev">
+            上一页
+          </a>
+        ) : (
+          <span class="pager is-disabled" aria-hidden="true">
+            上一页
+          </span>
+        )}
 
-      {hasMore ? (
-        <a class="pager" href={nextHref} rel="next">
-          下一页
-        </a>
-      ) : (
-        <span class="pager is-disabled" aria-hidden="true">
-          下一页
-        </span>
-      )}
+        {numbers.map((n, index) => (
+          <>
+            {index > 0 && n - numbers[index - 1] > 1 && <span class="pager pager--gap">…</span>}
+            {n === current ? (
+              <span class="pager is-on" aria-current="page">
+                {n}
+              </span>
+            ) : (
+              <a class="pager" href={pageHref(n)}>
+                {n}
+              </a>
+            )}
+          </>
+        ))}
+
+        {current < pages ? (
+          <a class="pager" href={pageHref(current + 1)} rel="next">
+            下一页
+          </a>
+        ) : (
+          <span class="pager is-disabled" aria-hidden="true">
+            下一页
+          </span>
+        )}
+      </span>
+
+      <span class="pager-info">
+        第 <b>{current}</b> / {pages} 页
+      </span>
     </nav>
   )
 }

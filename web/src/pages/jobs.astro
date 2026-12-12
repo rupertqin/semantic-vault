@@ -116,9 +116,13 @@ const fmtWhen = (iso) =>
 
         <div class="op-panel" data-op-panel="analyze" hidden={op !== 'analyze' ? true : undefined}>
           <label class="field">
-            <span>文件或目录（一行一个）</span>
+            <span>文件或目录（一行一个，也可以点浏览挑选）</span>
             <textarea name="inputs" rows="4" placeholder="/Volumes/T9/Movies/新片.mp4&#10;/Volumes/T9/Movies/新素材目录/"></textarea>
           </label>
+          <div class="pick-row">
+            <button class="btn btn--sm" type="button" data-pick-open>浏览文件…</button>
+            <span class="field-hint">多选后追加到上面的列表；目录会被递归入库</span>
+          </div>
           <div class="field-row">
             <label class="check"><input type="checkbox" name="resume" /> 断点续跑</label>
             <label class="check"><input type="checkbox" name="noCaption" /> 不跑描述</label>
@@ -275,6 +279,44 @@ const fmtWhen = (iso) =>
     </section>
   </div>
 
+  <dialog class="modal modal--picker" data-picker aria-labelledby="picker-title">
+    <div class="modal__panel picker">
+      <header class="picker__head">
+        <h2 class="modal__title" id="picker-title">选择要入库的文件或目录</h2>
+        <button class="picker__close" type="button" data-picker-close aria-label="关闭">✕</button>
+      </header>
+
+      <form class="picker__path" data-picker-form>
+        <input
+          type="text"
+          name="dir"
+          data-picker-path
+          spellcheck="false"
+          autocomplete="off"
+          placeholder="/Volumes/T9/Movies"
+        />
+        <button class="btn btn--sm" type="submit">前往</button>
+      </form>
+
+      <div class="picker__bar">
+        <div class="picker__roots" data-picker-roots></div>
+        <label class="picker__toggle">
+          <input type="checkbox" data-picker-hidden /> 隐藏项
+        </label>
+      </div>
+      <div class="picker__crumb" data-picker-crumb></div>
+      <ul class="picker__list" data-picker-list></ul>
+      <p class="picker__status" data-picker-status></p>
+
+      <footer class="modal__actions picker__actions">
+        <span class="picker__picked" data-picker-picked>未选择</span>
+        <button class="btn btn--ghost btn--sm" type="button" data-picker-clear disabled>清空</button>
+        <button class="btn btn--ghost btn--sm" type="button" data-picker-add-dir>添加当前目录</button>
+        <button class="btn btn--primary btn--sm" type="button" data-picker-add disabled>添加所选</button>
+      </footer>
+    </div>
+  </dialog>
+
   <dialog class="modal" data-delete-confirm aria-labelledby="delete-confirm-title">
     <form method="dialog" class="modal__panel">
       <p class="eyebrow">DANGER ZONE</p>
@@ -294,4 +336,5 @@ const fmtWhen = (iso) =>
 
 <script>
   import '../scripts/jobs.ts';
+  import '../scripts/filepicker.ts';
 </script>

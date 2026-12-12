@@ -27,6 +27,20 @@ export function href(path: string, params: URLSearchParams): string {
   return qs ? `${path}?${qs}` : path;
 }
 
+/** 总页数（至少 1 页）。 */
+export function pageCount(total: number, pageSize: number): number {
+  return Math.max(1, Math.ceil(Math.max(0, total) / Math.max(1, pageSize)));
+}
+
+/**
+ * `page` 超出末页时返回应跳转到的页码，否则 null。
+ * 手改地址或筛选后残留旧页码时，避免落到一个什么都不显示的空白页。
+ */
+export function pageOverflow(page: number, total: number, pageSize: number): number | null {
+  const last = pageCount(total, pageSize);
+  return page > last ? last : null;
+}
+
 export function numberParam(params: URLSearchParams, key: string, fallback?: number): number | undefined {
   const raw = params.get(key);
   if (!raw) return fallback;
